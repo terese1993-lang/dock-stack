@@ -521,4 +521,60 @@ for (const [count, aimTime, spread] of [[12, 1.75, 0], [12, 3, 0.20], [36, 5, 0]
   assert.equal(events.length, 2);
 }
 
+// Projection of breakable scenery at desktop and narrow phone sizes. The
+// impulse, the water entry and the number of shatters must not depend on FPS.
+{
+  require('../src/contacts.js');
+  function aim(hz, target, mobile) {
+    const view = mobile
+      ? {w:390,h:844,s:390/9.27,base:844*.736,x:0,ascend:0}
+      : {w:1200,h:750,s:63,base:750*.738,x:0,ascend:0};
+    const layout = mobile
+      ? {sx:-22.2456,sy:693.768,a:143.52/1199,dx:282.2781,dy:689.76,b:115.83/1199}
+      : {sx:-48.99,sy:612.75,a:426/1199,dx:858.96,dy:628.5,b:348/1199};
+    const scene = new HarborContacts();
+    const events = [];
+    const g = new YardPhysics(e=>events.push(e),{seed:42});
+    const limit=view.w/2/view.s-.46;
+    const x = target==='shop' ? layout.sx+435*layout.a : target==='right' ? view.w-2 : view.w*.5;
+    const input={target:(x-view.w*.5)/view.s,limit,scene};
+    const frame=()=>{scene.begin(view,1/hz); scene.docks(layout);g.step(1/hz,input)};
+    for(let i=0;i<hz*5;i++)frame();
+    assert.equal(scene.hits.size,0);
+    g.drop();
+    for(let i=0;i<hz*2;i++)frame();
+    const keys=events.filter(e=>e.type==='scenery').map(e=>e.hit.key);
+    assert.equal(new Set(keys).size,keys.length);
+    const blast=events.find(e=>e.type==='blast');
+    if(target==='middle'){
+      assert.deepEqual(keys,[]);assert.equal(g.points,100);assert.equal(blast,undefined);
+    }else {
+      if(target==='shop'){
+        assert.deepEqual(keys,['shop','leftPier']);
+        assert.equal(scene.hits.get('shop').kind,'sign');
+      }else{
+        assert.ok(keys.includes('lamp')&&keys.includes('rightPier')&&keys.some(k=>k.startsWith('post')));
+      }
+      assert.ok(blast);assert.equal(g.points,0);
+    }
+    g.reset();scene.reset();assert.equal(scene.hits.size,0);
+    return {keys,blast};
+  }
+  for(const mobile of [false,true])for(const target of ['shop','right','middle']){
+    const ref=aim(60,target,mobile);
+    for(const hz of [30,144])assert.deepEqual(aim(hz,target,mobile),ref);
+  }
+  const scene = new HarborContacts();
+  scene.begin({s:10,w:200,h:200,x:0,base:100,ascend:0},0);
+  scene.rect('miss',111,111,115,115);
+  scene.rect('drone',107,105,112,108);
+  scene.rect('train',-20,100,-2,103);
+  const events=[];
+  scene.contact({w:2,h:2,a:Math.PI/4,x:0,y:0,vy:8},hit=>events.push(hit.kind));
+  assert.deepEqual(events,['drone']);
+  scene.begin({s:10,w:200,h:200,x:0,base:100,ascend:0},6);
+  assert.equal(scene.hits.size,0);
+  console.log('Breakable scenery, rotating corners and mobile edges: PASS');
+}
+
 console.log('PASS');

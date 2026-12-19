@@ -62,6 +62,7 @@
   }
   constructor(screen,next){
     this.cv=screen;this.c=screen.getContext('2d',{alpha:false});this.next=next.getContext('2d');
+    this.contacts=new HarborContacts();this.shop=new FryShop();this.pier=new Breakwater();
     this.birds=new DockPigeons();this.harbor=new HarborLife();this.fx=new DockFX();this.reduced=matchMedia('(prefers-reduced-motion:reduce)').matches;
     this.clock=0;
     this.reset();this.resize();
@@ -70,6 +71,7 @@
     this.t=this.ascend=this.x=this.shock=this.sunken=0;this.release=this.flash=this.blast=null;
     this.power=this.velocity=this.spin=0;this.bumpAt=this.brakeAt=this.hitAt=-2;
     this.falls=new WeakMap();this.airParts=new Map();this.scarePower=this.wind=this.dust=0;this.hit=null;
+    this.contacts.reset();this.shop.reset();this.pier.reset();this.shopBroken=false;
     this.flyers=this.harbor.resetFlight();
     this.birds.reset();this.fx.reset();this.kind=-1;this.spawnAt=-2;this.zoom=1;
   }
@@ -99,9 +101,25 @@
     c.fillStyle=tint;c.fillRect(0,0,w,h);
     const vignette=c.createRadialGradient(w*.5,h*.44,0,w*.5,h*.44,Math.hypot(w,h)*.56);
     vignette.addColorStop(.18,'#051b1a00');vignette.addColorStop(1,'#03121299');c.fillStyle=vignette;c.fillRect(0,0,w,h);
-    if(w/h>1.2&&h>500)this.beacon(c,w*.932,h*.396,h*.00094);
+  }
+  strike({kind,key,x,y,power}){
+    const layout=this.contacts.layout;
+    if(!layout)return;
+    const {sx,sy,a,dx,dy,b}=layout;
+    if(key==='shop'){
+      this.shopBroken=true;
+      this.shop.hit((x-sx)/a,(y-sy)/a+590,power,kind);
+    }else if(key==='leftPier'){
+      this.pier.hit(kind,(x-sx)/a,(y-sy)/a+590,power);
+    }else if(['rightPier','lamp','post'].includes(kind)){
+      this.pier.hit(kind,(x-dx)/b,(y-dy)/b+284,power);
+    }
   }
   beacon(c,x,y,s){
+    const hit=this.contacts.hits.get('beacon');
+    this.contacts.rect('beacon',x-s*35,y-s*60,x+s*35,y+s*62);
+    const flicker=hit&&hit.age<.35&&sin(66*hit.age)>.2;
+    if(hit)y+=s*23*ease(hit.age/.24);
     // Enamel berth sign bolted to the right-hand warehouse, with bent glass tubing.
     c.save();c.translate(x,y);c.transform(s,-.12*s,0,s,0,0);
     for(const yy of [-44,44]){
@@ -112,6 +130,12 @@
     c.fillStyle='#101e1b';c.fillRect(-35,-60,70,120);
     c.strokeStyle='#445148';c.strokeRect(-34,-59,66,117);
     c.globalAlpha=1;
+    if(hit&&!flicker){
+      c.strokeStyle='#385850';c.lineWidth=2;
+      for(let i=0;i<6;i++)line(c,-16+6*i,-37,10+5*i,24,1.6,'#30473e');
+      line(c,-35,-21,9,4,2,'#091b19');line(c,9,4,-12,58,2,'#091b19');
+      c.restore();return;
+    }
     spot(c,0,0,108,'0,222,186',.13);
     c.lineJoin=c.lineCap='round';
     const tubes=new Path2D('M-27 -38V-53H27V-22 M-27 14V50H12M23 50H27V15 M-17 0L-16 -9L-23 -6Q-17 11 0 12Q17 11 23 -6L16 -9L17 0 M0 7V-27 M-13 -18H13 M0 -27A6.5 6.5 0 1 1 .1 -27 M-16 21H-6L-5 23V38L-7 40H-16L-18 38V23Z M3 21H17L7 40');
@@ -217,14 +241,18 @@
     this.zoom+=(min(1,fit/s0)-this.zoom)*chase;
     this.shock*=exp(-dt*10);
     const s=this.s=s0*this.zoom,amp=this.reduced?0:this.shock*s;
-    this.limit=max(3.2,w*.5/s-(sim.held?.w??2.12)*.5-.19);
+    // Let a crate overhang the edge while keeping its suspension visible.
+    this.limit=max(3.2,w*.5/s-.46);
     this.wind+=((sim.windDrift||0)-this.wind)*(1-exp(-dt*4.8));
     this.dust+=dt*(.24+this.wind*3);
     const rise=this.ascend;
     const ox=this.ox=w*.5-this.x*s+sin(t*92)*amp,oy=this.oy=this.base+rise*s+cos(t*115)*amp;
     c.setTransform(1,0,0,1,0,0);c.drawImage(this.bg,0,0);c.setTransform(d,0,0,d,0,0);
+    this.contacts.begin(this,dt);
+    this.shop.update(dt,this.reduced);this.pier.update(dt,this.reduced);
     this.industry();
-    this.harbor.draw(c,w,h,this.clock,this.portrait,this.reduced);
+    if(w/h>1.2&&h>500)this.beacon(c,w*.932,h*.396,h*.00094);
+    this.harbor.draw(c,w,h,this.clock,this.portrait,this.reduced,this.contacts);
     const gap=max(.30*h,this.base+(rise+sim.top-2.72)*s);
     this.harbor.updateFlight(t,dt,w,h,gap,s,sim.phase==='over');
     this.district(dt,clamp(rise*s0*.31,0,.54*h),boxes);
@@ -246,6 +274,10 @@
     if(oy<h)this.water(c,boxes);
     this.fx.draw(c,dt);
     c.restore();
+    this.contacts.draw(c,this.reduced);
+    const layout=this.contacts.layout;
+    this.pier.drawFront(c,art.shop,layout);
+    this.shop.drawFront(c,art.shop,layout.sx,layout.sy,layout.a);
     this.birds.drawFront(c,this.seats);
     for(const b of this.flyers)if(b.stun)this.birds.drawFlyer(c,b,this.reduced);
     // A compact screen can put the hanging load near a readout. Clear its silhouette.
@@ -287,13 +319,21 @@
     const scale=portrait?min(w/900,h/1300):min(dw/1500,h/820);
     // Moving lights and cars on the viaduct.
     c.save();
-    c.translate(px(portrait?.331:.382),py(portrait?.945:.858));c.scale(scale,scale);
+    const tx=px(portrait?.331:.382),ty=py(portrait?.945:.858);
+    const brake=this.contacts.hits.get('train')?.age;
+    c.translate(tx,ty);c.scale(scale,scale);
     const length=dw*(portrait?.385:.298)/scale,train=((t+5)%23)/23*(length+530)-160;
     c.beginPath();c.rect(0,-90,length,95);c.clip();
     for(let i=0;i<5;i++){
       const x=train-i*52;if(x< -50||x>length+50)continue;
+      const opacity=.75*clamp(min(x+36,length-x)/80);
+      if(opacity>.1)this.contacts.rect('train',tx+max(0,x-49)*scale,ty-15*scale,tx+min(length,x)*scale,ty);
       c.save();c.translate(x,0);
-      c.globalAlpha=.75*clamp(min(x+36,length-x)/80);
+      c.globalAlpha=opacity;
+      if(brake!=null){
+        c.translate(0,-11*exp(-4*brake)*abs(sin(21*brake-i*.47)));
+        c.fillStyle='#fd7131';c.fillRect(-31,-17,7,2);
+      }
       c.fillStyle='#365554';c.fillRect(-49,-12,48,11);
       c.fillStyle='#506965';c.fillRect(-47,-15,42,3);
       c.fillStyle='#294a46';c.fillRect(-52,-4,53,3);
@@ -308,7 +348,11 @@
     // stay behind the in-play layer, and the hoist lowers on a separate cycle.
     const ax=px(portrait?.729:.711),ay=py(portrait?.789:.551);
     c.save();c.translate(ax,ay);c.scale(scale,scale);c.globalAlpha=.73;
-    const drop=37+(portrait?48:91)*(.5+.5*cos(.59*t)),dx=sin(t*.83)*4;
+    const tug=this.contacts.hits.get('freight');
+    const kick=tug&&!this.reduced?sin(tug.age*10.3)*exp(-tug.age*1.35)*tug.side:0;
+    const drop=37+(portrait?48:91)*(.5+.5*cos(.59*t)),dx=sin(t*.83)*4+kick*46;
+    this.contacts.rect('freight',ax+(dx-26)*scale,ay+(drop+6)*scale,ax+(dx+26)*scale,ay+(drop+31)*scale);
+    this.contacts.rect('freight',ax-4*scale,ay-2*scale,ax+4*scale,ay+drop*scale);
     for(const d of [-3,3]){
       line(c,d,0,dx+d,drop,1.3,'#294845');
       line(c,dx+d,drop,dx+d*6,drop+10,1.5,'#304e48');
@@ -328,27 +372,6 @@
         spot(c,u,v,(16+56*q)*scale*m,'147,171,150',.17*sin(PI*q));
       }
     }
-  }
-  counter(c,sx,sy,a){
-    const t=this.reduced?0:this.clock,phase=(t%9)/9;
-    const chop=sin(7*t),reach=ease((phase-.32)*12)-ease((phase-.68)*12);
-    const x=336+reach*92;
-    c.save();c.translate(sx,sy-590*a);c.scale(a,a);
-    // Apron, paper hat and brass goggles visible just above the till.
-    c.beginPath();c.rect(304,346,340,147);c.clip();
-    const y=395+sin(4*t)*2+reach*9;
-    c.translate(x,y);c.lineJoin='round';c.lineCap='round';
-    c.fillStyle='#3a271b';c.beginPath();c.ellipse(0,54,39,41,-.22,0,2*PI);c.fill();
-    c.fillStyle='#867249';c.fillRect(-8,40,37,52);
-    line(c,23,33,42,52,17,'#443928');line(c,42,52,58,40+chop*9,12,'#8c4e29');
-    c.save();c.rotate(-.08+reach*.32+sin(t*2.6)*.05);
-    c.fillStyle='#281c18';c.beginPath();c.ellipse(-1,1,29,28,0,0,2*PI);c.fill();
-    c.fillStyle='#b55e2b';c.beginPath();c.ellipse(8,4,22,23,-.14,0,2*PI);c.fill();
-    line(c,24,8,30,12,7,'#f2ac54');line(c,5,2,31,0,10,'#281f16');line(c,16,1,21,0,4,'#efb557');
-    line(c,-26,-14,34,-17,7,'#59341c');line(c,-16,-22,16,-25,13,'#d6a35f');
-    line(c,-20,-28,19,-31,5,'#ffe090');c.restore();
-    line(c,-23,35,-6,51,17,'#5c4328');line(c,-6,51,20,42+chop*9,11,'#cf8140');
-    c.restore();
   }
   district(dt,rise,boxes){
     const {c,w,h,t,portrait}=this;
@@ -370,8 +393,9 @@
     const dockW=portrait?w*.297:min(w*.29,h*.53),dx=w-dockW*(portrait?.93:.98),dy=min(.838*h,this.base+1.63*this.s)+rise;
     this.dockY=sy;
     const a=shopW/1199,b=dockW/1199;
+    this.contacts.docks({sx,sy,a,dx,dy,b});
     if(sy<h+shopW){
-      for(let i=0;i<11;i++){
+      if(!this.shopBroken)for(let i=0;i<11;i++){
         const age=(i/11+t*.235)%1;
         spot(c,sx+a*(140+age*224+sin(age*12)*37),sy-a*(530+age*390),a*(31+age*134),'200,221,197',.2*(1-age));
       }
@@ -382,13 +406,14 @@
           c.fillStyle='#26332b';c.fillRect(x+(p-23)*scale,y+top*scale,8*scale,h);
         }
       }
-      c.drawImage(art.shop,0,0,1199,717,sx,sy-590*a,shopW,717*a);
-      this.counter(c,sx,sy,a);
-      c.drawImage(art.shop,0,802,1199,510,dx,dy-284*b,dockW,510*b);
+      const thief=this.birds.birds[0]?.flight;
+      this.shop.draw(c,art.shop,sx,sy,a,this.reduced?0:t,
+        thief?.trip&&!thief.flee&&thief.age>1&&thief.age<2.12);
+      this.pier.drawRight(c,art.shop,dx,dy,b);
       c.globalCompositeOperation='screen';
-      spot(c,sx+480*a,sy-211*a,a*300,'255,149,18',.16+.036*sin(4*t));
-      spot(c,sx+426*a,sy-441*a,a*283,'255,126,0',.13+.05*sin(4.25*t));
-      spot(c,dx+1104*b,dy-178*b,b*219,'255,158,38',.30+.043*sin(t*5));
+      if(!this.shopBroken)spot(c,sx+480*a,sy-211*a,a*300,'255,149,18',.16+.036*sin(4*t));
+      if(!this.shopBroken)spot(c,sx+426*a,sy-441*a,a*283,'255,126,0',.13+.05*sin(4.25*t));
+      if(!this.pier.damage.lamp)spot(c,dx+1104*b,dy-178*b,b*219,'255,158,38',.30+.043*sin(t*5));
       c.globalCompositeOperation='source-over';
     }
     const z=clamp(unit*.052,19,58);
@@ -402,6 +427,9 @@
       {x:dx+753*b,y:dy-99*b,size:z*.84,face:-1}
     ];
     this.seats=seats;
+    // Let the roof bird react to direct contact before it takes flight.
+    const startled=this.shop.age>(this.birds.birds[0]?.flight?.trip ? .07 : .145);
+    this.birds.snack(sx,sy,a,startled,this.reduced);
     this.birds.draw(c,dt,seats,()=>this.checkBirds(boxes));
   }
   water(c,boxes){

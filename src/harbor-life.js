@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const {sin, cos, PI, min, max, abs} = Math;
+  const {sin, cos, PI, min, max, abs, exp} = Math;
   const clamp = a => min(1, max(0, a));
   const smooth = a => (a = clamp(a), a * a * (3 - 2 * a));
   const iron = '#0c2120';
@@ -255,14 +255,20 @@
   }
 
   const droneShape = new Path2D('M-8 1L-15 -4H-20V-8H-11L-6 -3H6L11 -8H20V-4H15L8 1L5 4H-5Z');
-  function drone(c,w,h,t,portrait) {
-    const cycle=33, phase=t+4.5, u=(phase%cycle)/16;
+  function drone(c,w,h,t,portrait,scene,reduced) {
+    const cycle=33, phase=t+2.4, u=(phase%cycle)/16;
     if(u>1)return;
-    const scale=min(w/700,h/770);
+    const scale=min(w/575,h/645),x=w*(1.09-1.18*u);
+    const y=h*((portrait?.53:.367)+.026*cos(9*u)+.037*sin(Math.floor(phase/cycle)*9));
+    const hit=scene.hits.get('drone'),age=hit?.age||0;
+    scene.rect('drone',x-23*scale,y-10*scale,x+23*scale,y+5*scale);
+    scene.rect('drone',x-8*scale,y,x+8*scale,y+16*scale);
+    const wobble=reduced?0:sin(12*age)*exp(-age*1.7);
     c.save();
-    c.translate(w*(1.09-1.18*u),h*((portrait?.278:.225)+.028*cos(9*u)+.044*sin(Math.floor(phase/cycle)*9)));
+    c.translate(x+scale*23*wobble,y+scale*74*(1-exp(-age*7))*exp(-age*1.56));
     c.scale(scale,scale);
-    c.rotate(-.06+.055*sin(t*1.6));
+    c.rotate(-.06+.055*sin(t*1.6)+wobble*1.25);
+    if(hit&&age<1.45)glow(c,8,-4,21,'#ff9233ad');
     c.globalAlpha*=.73;
     c.fillStyle='#223831';
     c.fill(droneShape);
@@ -307,22 +313,38 @@
       }
     }
 
-    draw(c,w,h,t,portrait,reduced) {
+    draw(c,w,h,t,portrait,reduced,scene) {
       c.save();
       if(reduced)t=0;
-      drone(c,w,h,t,portrait);
+      drone(c,w,h,t,portrait,scene,reduced);
       const s=min(w/(portrait?880:1450),h/(portrait?1240:870));
       const trip=t/(portrait?32:46)+(portrait?.203:.297);
       const direction=Math.floor(trip)%2?1:-1;
       const margin=s*123, u=trip%1;
       const x=(direction>0?u:1-u)*(w+2*margin)-margin;
-      c.translate(x,h*(portrait?.764:.79));
+      const y=h*(portrait?.764:.79);
+      // Only the parts of the boat visible between the quays can be hit.
+      const layout=scene.layout;
+      const left=layout?max(0,layout.sx+968*layout.a):0;
+      const right=layout?min(w,layout.dx+580*layout.b):w;
+      for(const [lo,hi,top] of [[-103,105,-37],[-52,57,-81],[8,23,-110]]){
+        const a=max(left,x+(direction>0?lo:-hi)*s),b=min(right,x+(direction>0?hi:-lo)*s);
+        const l=scene.ox-2.4*scene.s,r=scene.ox+2.4*scene.s;
+        if(y<scene.oy)scene.rect('tug',a,y+s*top,b,y);
+        else{
+          scene.rect('tug',a,y+s*top,min(l,b),y);
+          scene.rect('tug',max(r,a),y+s*top,b,y);
+        }
+      }
+      const strike=scene.hits.get('tug');
+      const rock=strike&&!reduced?sin(11*strike.age)*exp(-2.65*strike.age):0;
+      c.translate(x,y);
       c.scale(direction*s,s);
       c.globalAlpha*=.94*smooth((x/w-.055)/.15)*smooth((1.02-x/w)/.15);
       water(c,this.boat,t);
       c.save();
-      c.translate(0,1.1*sin(2.8*t));
-      c.rotate(.012*sin(2.1*t)+.005*cos(3.8*t));
+      c.translate(0,1.1*sin(2.8*t)+16*rock);
+      c.rotate(.012*sin(2.1*t)+.005*cos(3.8*t)+rock*.28*(strike?.side||1)*direction);
       smoke(c,t);
       c.drawImage(this.boat,-120,-127,240,128);
       const lamp=.5+.5*cos(t*2.7);

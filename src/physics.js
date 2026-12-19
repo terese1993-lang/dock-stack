@@ -242,6 +242,20 @@
         previous.y = b.y;
         previous.a = b.a;
         readBox(piece);
+        if (input.scene && this.phase !== 'over' && b.vy > .18) {
+          input.scene.contact(b, (hit,x,y,drag) => {
+            // A breakable surface gives way after one contact. Apply a small
+            // opposing impulse at the actual strike, never snap the load back.
+            // Once supported by the platform, a tipping box is governed
+            // by its existing contacts, even when it clips some scenery.
+            if (drag && this._flight?.box === b && b.vy > 1) {
+              const j = Math.min(1.28, b.vy * drag) * piece.body.getMass();
+              piece.body.applyLinearImpulse(V(0,-j), V(x,y), true);
+              readBox(piece);
+            }
+            this.onEvent({type:'scenery',id:b.id,x,y,hit});
+          });
+        }
         if (b.vx * b.vx + b.vy * b.vy > 0.065 ** 2 || Math.abs(b.omega) > 0.05) still = false;
         if (!lost && b.y > 1.5) lost = b;
       }

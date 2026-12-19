@@ -78,6 +78,14 @@
    }
    function event(e){
      const pan=Math.max(-1,Math.min(1,(e.x||0)/view.limit));
+     if(e.type==='scenery'){
+       const {key,power}=e.hit;
+       view.strike(e.hit);
+       const sound=({shop:'fryer',lamp:'glass',beacon:'glass',tug:'horn',
+         drone:'short',train:'metal',freight:'metal',post:'timber'})[key]||'timber';
+       audio.play(sound,power*(key==='train'?.48:.92),pan);
+       return;
+     }
      if(e.type==='airStun'){view.onAirHit(pan,e.power);return}
      view.event(e);
      audio.play(e.type==='land'?e.grade:e.type,e.power??.94,pan);
@@ -95,7 +103,7 @@
       case 'drop':started=true;$('hint').classList.add('gone');stopInput();break;
       case 'land':grades[e.grade]++;if(sim.points>best){best=sim.points;save('points.best',best)}score();break;
       case 'spawn':wind();buttons();break;
-      case 'over':$('game').classList.add('lost');timer=1.55;stopInput();break;
+      case 'over':$('game').classList.add('lost');timer=view.shopBroken?2.32:1.55;stopInput();break;
      }
    }
    function modal(lost){
@@ -198,7 +206,7 @@
      if(queued&&view.t-view.spawnAt>=.29)sim.drop();
      if(hintUntil&&view.t>=hintUntil){hintUntil=0;$('hint').classList.add('gone')}
      // Pier reactions are visual. Keep gravity, cargo and animation on one clock.
-     sim.step(dt,{axis,target,limit:view.limit,viewWidth:view.w/view.s});
+     sim.step(dt,{axis,target,limit:view.limit,viewWidth:view.w/view.s,scene:view.contacts});
      const velocity=(sim.crane.x-x)/Math.max(.002,dt);
      audio.motion(velocity/3.8,dt);
      view.drive(velocity,dt);

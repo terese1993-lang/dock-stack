@@ -118,7 +118,7 @@
   }
 
   // Show the chest and both wings during a bank, keeping the turn continuous.
-  function frontView(c, pied, beat, turn, shut = false) {
+  function frontView(c, pied, beat, turn, shut = false, fry = 0) {
     c.save();
     c.rotate(.43 * turn);
     const flap = sin(beat);
@@ -148,6 +148,18 @@
       }
     }
     paint(c, '#ffc473', 'M-6 2Q0 -4 6 2L0 12Z', 2);
+    if (fry) potato(c, 0, 10, pi / 2 - turn, fry);
+    c.restore();
+  }
+
+  function potato(c, x, y, angle, length) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.scale(length, 1);
+    paint(c, '#ee8722', 'M0 -7L69 -10L78 -5L77 7L5 9L0 5Z', 6);
+    paint(c, '#ffcf30', 'M0 -7L69 -10L77 -5L70 2L3 5Z');
+    paint(c, '#fff7a8', 'M3 -6L68 -9L64 -5L6 -1Z');
     c.restore();
   }
 
@@ -259,9 +271,110 @@
     return pose;
   }
 
+  // The second paper cup and the serving ledge are in shop tile coordinates.
+  // Reproject them every frame, including during zooms and orientation changes.
+  function snackPose({flight, spot, shop}) {
+    const {age, flee, reduced, start} = flight;
+    const beat = 1.7 + age * (reduced ? 19 : 30);
+    if (flee) {
+      const u = ease(age / 1.48), air = flee.air + (1 - flee.air) * ease(age / .17);
+      const x = flee.x * (1 - u) + (flight.leave ? 1250 * u : 105 * sin(pi * u));
+      let y = flee.y * (1 - u) - (flight.leave ? 1350 * u : 230 * sin(pi * u));
+      if (flight.stun) y += 94 * pulse(flight.stun.age, 0, 1, .43);
+      const turn = flee.turn + (1 - flee.turn) * ease(age / .36);
+      return course(x, y, turn, beat, air * (flight.leave ? 1 : 1 - ease((age - 1.32) / .22)),
+        flee.pitch * (1 - ease(age / .2)) - .41 * pulse(age, 0, 1.4, .2));
+    }
+    const down = ease((age - .08) / .97), back = ease((age - 1.79) / 1.2);
+    const dx = (spot.x - shop.x) * 100 / spot.size - 91;
+    const dy = (shop.y - spot.y) * 100 / spot.size;
+    const bend = reduced ? 0 : 1;
+    const x = start.walk * (1 - down) + dx * (down - back)
+      + bend * (Math.min(dx * .28, 56) * sin(pi * down) + 76 * sin(2 * pi * back));
+    const y = dy * (down - back) - bend * (58 * sin(pi * down) + 97 * sin(pi * back));
+    const air = pulse(age, 0, 1.1, .18) + pulse(age, 1.73, 3.04, .18);
+    const pitch = air * (.46 * sin(pi * down) - .48 * sin(pi * back));
+    const turn = 1 - 2 * pulse(back, .09, .92, .22);
+    return course(x, y, turn, beat, air, pitch);
+  }
+
+  function course(x, y, turn, beat, air, pitch) {
+    const bank = ease((.56 - Math.abs(turn)) / .32);
+    const yaw = Math.sign(turn || 1) * (.44 + .56 * ease(Math.abs(turn) * 2));
+    return { x, y, yaw, pitch, squat: 0, bank, turn, air, spread: air, beat };
+  }
+
+  function dropFry(b) {
+    if (b.fry) {
+      const f = b.flight ? flightPose(b) : course(b.pose.walk, 0, 1, 0, 0, 0);
+      const {hx, hy, bob} = headPose(b.pose, f.air, f.bank, f.squat);
+      const tilt = .62 * b.pose.peck * (1 - f.air) - .12 * f.air + .06 * b.pose.tilt;
+      const u = hx + 29 * cos(tilt) - 5 * sin(tilt), v = 45 + hy + bob + 29 * sin(tilt) + 5 * cos(tilt);
+      const angle = f.pitch + tilt + .36 + .08 * sin(f.beat);
+      b.drop = { x: f.x + f.yaw * (u * cos(f.pitch) - v * sin(f.pitch)),
+        y: f.y - 45 + u * sin(f.pitch) + v * cos(f.pitch),
+        angle: f.yaw < 0 ? pi - angle : angle, age: 0, length: b.fry };
+    }
+    b.fry = 0;
+    b.eating = null;
+  }
+
+  function fleeShop(b, leave) {
+    dropFry(b);
+    const flee = b.flight ? flightPose(b) : course(b.pose.walk, 0, 1, 0, 0, 0);
+    b.flight = { trip: true, age: 0, duration: 1.38, arrival: 0, flee, leave,
+      start: b.pose, rest: groundPose(0), reduced: b.shop.reduced };
+  }
+
+  function foraging(b, dt) {
+    const f = b.flight;
+    if (f?.trip) {
+      const t = f.age;
+      b.pose = strikePose(f, t);
+      if (f.flee) return;
+      if (t > 1.1 && t < 1.73) {
+        const reach = pulse(t, 1.1, 1.73, .24);
+        const depth = 45 * b.shop.a * 100 / b.spot.size;
+        b.pose = {...b.pose, peck: reach, hx: 24 + 44 * reach, hy: -81 + (59 - depth) * reach};
+      }
+      // Pull the chip out of the carton as the beak lifts.
+      if (t >= 1.39) b.fry = .08 + .92 * ease((t - 1.39) / .33);
+    } else if (b.eating != null) {
+      const t = b.eating += dt;
+      const gulp = pulse(t, .05, .34, .13) + pulse(t, .46, .75, .13) + pulse(t, .86, 1.18, .14);
+      b.fry = 1 - (ease((t - .14) / .11) + ease((t - .55) / .11) + ease((t - .95) / .11)) / 3;
+      b.pose.hy -= gulp * 12;
+      b.pose.tilt -= gulp * 5;
+      if (t > 1.47) b.eating = null;
+    }
+  }
+
+  function crumbs(c, b) {
+    if (b.drop) {
+      const {x, y, age, angle, length} = b.drop;
+      c.save();
+      c.globalAlpha *= 1 - ease((age - .57) / .23);
+      potato(c, x + age * 101, y - 106 * age + 930 * age * age, angle + age * (b.shop.reduced ? 1 : 9), length);
+      c.restore();
+    }
+    if (b.eating == null) return;
+    for (const bite of [.16, .57, .97]) {
+      const t = b.eating - bite;
+      if (t < 0 || t > .5) continue;
+      for (let i = 0; i < (b.shop.reduced ? 1 : 4); ++i) {
+        const x = 58 + (i * 68 - 39) * t, y = -91 - (i % 2 ? 87 : 12) * t + 659 * t * t;
+        const r = (6.6 - i * .79) * (1 - ease((t - .34) / .16));
+        oval(c, '#ad5016', x, y, r * 1.3);
+        oval(c, '#ffdb4b', x, y, r);
+      }
+    }
+  }
+
   // The same flight sample drives the painted bird and its collision circles.
   // Positions are relative to the perch in units of one hundredth of a bird.
-  function flightPose({ flight, pose }) {
+  function flightPose(bird) {
+    const { flight, pose } = bird;
+    if (flight.trip) return snackPose(bird);
     const { age, duration, range, height, stun } = flight;
     const u = clamp((age - .085) / duration);
     const land = age - duration - .085;
@@ -292,9 +405,14 @@
     };
   }
 
+  function atCounter({flight}) {
+    return flight?.trip && !flight.flee && flight.age >= 1.1 && flight.age <= 1.73;
+  }
+
   function flyingTarget(bird, index) {
     const { spot, flight, pose } = bird;
-    if (!flight || flight.strike || flight.stun || flight.age <= .085 || flight.age >= flight.duration + .085) return;
+    if (!flight || flight.strike || flight.stun
+      || (!flight.trip && (flight.age <= .085 || flight.age >= flight.duration + .085))) return;
     const f = flightPose(bird);
     const scale = spot.size / 100, dx = (spot.face < 0 ? -1 : 1) * scale;
     const x = spot.x + f.x * dx, y = spot.y + (f.y - 45) * scale;
@@ -390,8 +508,10 @@
       ({ x, y, yaw, pitch, squat, bank, turn, air, spread, beat } = flightPose(bird));
     }
     if (!strike) {
-      if (!flight?.stun) fries(c);
-      if (y > -90) oval(c, 'rgba(8,19,32,.55)', x, 1, 36 * clamp(1 + y / 90), 4);
+      if (!flight?.stun && !bird.shop?.broken) fries(c);
+      if (flight?.trip) {
+        if (air < 1 && !bird.shop.broken) oval(c, 'rgba(8,19,32,.55)', x, y + 1, 36 * (1 - air), 4);
+      } else if (y > -90) oval(c, 'rgba(8,19,32,.55)', x, 1, 36 * clamp(1 + y / 90), 4);
       c.translate(x, y);
     }
     const stun = flight?.stun;
@@ -404,7 +524,7 @@
     const shut = stun?.age < .79;
     if (bank === 1) {
       c.translate(0, -45);
-      frontView(c, pied, beat, turn * 4, shut);
+      frontView(c, pied, beat, turn * 4, shut, bird.fry);
       return;
     }
     c.scale(yaw, 1);
@@ -441,6 +561,7 @@
     c.rotate(.62 * down + 2.36 * groom - .12 * air + .12 * shake + .06 * pose.tilt);
     head(c, pied, shut || (flight?.strike && flight.age < .31) || time % 3.41 > 3.31 || groom > .7,
       !flight && ((t > 2.28 && t < 2.63) || (t > 3.98 && t < 4.39)));
+    if (bird.fry > .01) potato(c, 29, 5, .36 + .08 * sin(beat), bird.fry);
     if (charging) paint(c, ink, 'M-8 -14Q3 -10 15 -8L13 -3Q-3 -5 -8 -14Z');
     c.restore();
     if (spread > .02) openWing(c, pied, beat, spread, false);
@@ -478,14 +599,24 @@
 
   globalThis.DockPigeons = class DockPigeons {
     constructor() { this.reset(); }
-    reset() { this.birds = []; }
+    reset() {
+      this.birds = [];
+      this.shop = null;
+      this.hunger = 1.4;
+    }
+
+    snack(sx, sy, a, broken, reduced) {
+      this.shop = { x: sx + 490 * a, y: sy - 93 * a, a, broken, reduced };
+    }
 
     canHit(index) {
-      return Number.isInteger(index) && !!this.birds[index] && !this.birds[index].flight;
+      const b = this.birds[index];
+      return Number.isInteger(index) && !!b && !b.gone && (!b.flight || atCounter(b));
     }
 
     hurtboxes(index) {
       if (!this.canHit(index)) return [];
+      if (atCounter(this.birds[index])) return flyingTarget(this.birds[index], index).parts;
       const { spot, pose: { walk, bob, hx, hy } } = this.birds[index];
       const scale = spot.size / 100;
       const dx = (spot.face < 0 ? -1 : 1) * scale;
@@ -498,6 +629,7 @@
     airborneTargets() {
       const targets = [];
       this.birds.forEach((bird, i) => {
+        if (atCounter(bird)) return;
         const target = flyingTarget(bird, i);
         if (target) targets.push(target);
       });
@@ -509,6 +641,7 @@
       if (!bird) return false;
       const impact = flyingTarget(bird, index);
       if (!impact) return false;
+      if (bird.flight.trip) fleeShop(bird, bird.shop.broken);
       const flight = bird.flight;
       flight.stun = { age: 0, start: flight.age, power: clamp(power), x: impact.x, y: impact.y,
         reduced: globalThis.matchMedia?.('(prefers-reduced-motion:reduce)').matches };
@@ -518,15 +651,19 @@
     hit(index, side, power = 1) {
       if (!this.canHit(index)) return false;
       const b = this.birds[index], from = b.spot;
+      // A hit at the window starts the tumble at the beak's current location.
+      if (atCounter(b)) return this.hitAirborne(index, power);
+      dropFry(b);
       power = clamp(power);
       const arrival = .5;
       b.flight = { age: 0, arrival, duration: 2.85, range: 365 + 70 * power, height: 632 + 100 * power,
         strike: { side: side < 0 ? -1 : 1, power, start: b.pose, rest: groundPose(arrival) } };
       for (const other of this.birds) {
-        if (other.flight) continue;
+        if (other.flight || other.gone) continue;
         const {x, y, size} = other.spot;
         const unit = Math.max(from.size, size);
         if (Math.abs(x - from.x) < 3.5 * unit && Math.hypot(x - from.x, y - from.y) < 5.6 * unit) {
+          dropFry(other);
           other.flight = takeOff(power);
         }
       }
@@ -534,13 +671,17 @@
     }
 
     scare(power) {
-      const ready = this.birds.filter(b => !b.flight);
+      const ready = this.birds.filter(b => !b.gone && (!b.flight || b.flight.trip && !b.flight.flee));
       if (!(power > 0) || !ready.length) return 0;
       const first = Math.floor(Math.random() * ready.length);
       let count = 0;
       ready.forEach((b, i) => {
         if (i !== first && Math.random() >= power) return;
-        b.flight = takeOff(power);
+        if (b.flight) fleeShop(b, b.shop.broken);
+        else {
+          dropFry(b);
+          b.flight = takeOff(power);
+        }
         count++;
       });
       return count;
@@ -554,6 +695,15 @@
           flight: null, pied: i % 3 === 1
         });
         b.spot = spot;
+        if (i === 0 && this.shop) {
+          b.shop = this.shop;
+          if (b.drop && (b.drop.age += dt) >= .8) b.drop = null;
+          if (dt > 0 && !b.shop.broken && !b.flight && b.eating == null && (this.hunger -= dt) <= 0) {
+            b.flight = {trip: true, age: 0, duration: 2.72, arrival: 0, start: b.pose || groundPose(b.time),
+              rest: groundPose(0), reduced: b.shop.reduced};
+            this.hunger = 5.6;
+          }
+        }
         let idle = dt;
         if (b.flight) {
           const {stun, duration} = b.flight;
@@ -568,25 +718,33 @@
           } else b.flight.age += dt;
           if (b.flight.age > .25) b.time = b.flight.arrival;
           if (b.flight.age >= b.flight.duration + .33) {
+            if (b.flight.leave) b.gone = true;
+            if (b.fry) b.eating = 0;
             if (b.flight.strike || stun) idle = b.flight.age - (b.flight.duration + .33);
             b.flight = null;
           }
         }
         if (!b.flight) b.time += idle * b.rate;
         b.pose = b.flight?.strike ? strikePose(b.flight.strike, b.flight.age) : groundPose(b.time);
+        if (b.shop) foraging(b, dt);
       });
       // Register impacts before drawing so the first hit frame has no standing double.
       if (dt > 0) afterPose?.();
+      const thief = this.birds[0];
+      if (dt > 0 && thief?.shop?.broken && !thief.gone && !thief.flight?.leave
+        && !thief.flight?.strike && !thief.flight?.stun) fleeShop(thief, true);
       c.save();
       c.lineJoin = c.lineCap = 'round';
       spots.forEach(({x, y, size, face}, i) => {
         const b = this.birds[i];
-        if (b.flight?.strike) return;
+        if (b.gone || b.flight?.strike && !b.drop) return;
         c.save();
         c.translate(x, y);
         c.scale((face < 0 ? -1 : 1) * size / 100, size / 100);
-        if (b.flight?.stun) fries(c);
-        else drawBird(c, b);
+        if (b.shop) crumbs(c, b);
+        if (b.flight?.stun) {
+          if (!b.shop?.broken) fries(c);
+        } else if (!b.flight?.strike) drawBird(c, b);
         c.restore();
       });
       c.restore();

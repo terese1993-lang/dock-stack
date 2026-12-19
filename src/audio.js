@@ -136,6 +136,39 @@
       layer(at + 4, hz * 0.5, tail * 0.93, weight * 0.26, 0, 6);
     }
     switch (name) {
+      case 'fryer':
+        // A tin roof buckling, the fryer popping and loose change ringing.
+        scrape(0,3900,116,.62);layer(1,79,347,.31,218,2);
+        scrape(20,790,462,.74,7);scrape(42,4200,666,.27,25);
+        latch(46,.84,.67);chime(165,1350,291,.094);
+        for(let i=0;i<16;i++){
+          const at=95+i*38+12*Math.random();
+          layer(at,285+376*Math.random(),88,.059,412,1);
+          scrape(at,2470,45,.19);
+        }
+        break;
+      case 'timber':
+        layer(0,107,187,.255,89);scrape(0,1460,116,.58);
+        for(const at of [26,71,140,214]){
+          scrape(at,3150,86,.25);layer(at,167+at,88,.085,61);
+        }
+        break;
+      case 'glass':
+        scrape(0,4630,127,.52);
+        for(let i=0;i<11;i++)chime(2+i*i*3,1480+(i*431%1750),107+12*i,.071-i*.004);
+        break;
+      case 'metal':
+        latch(0,1,.63);latch(123,.43,.95);layer(7,292,313,.1,85);
+        scrape(32,1670,328,.27,8);
+        break;
+      case 'short':
+        latch(0,.8,1.6);layer(18,112,424,.122,830,7);
+        for(let i=0;i<6;i++)scrape(28+i*43,4100,55,.3);
+        break;
+      case 'horn':
+        scrape(0,820,463,.52,34);
+        for(const hz of [174,221,349])layer(21,hz,767,.094,-18,52);
+        break;
       case 'blast':
         // Initial crack, hull resonance, then scattered fittings reaching the water.
         scrape(0, 2390, 99, 0.63);
@@ -392,7 +425,7 @@
     // Playback still builds a missing clip immediately if the user beats us to it.
     preparePierSounds() {
       const ctx = this.ctx;
-      const names = ['birdHit', 'blast', 'over', 'wings'];
+      const names = ['birdHit', 'blast', 'over', 'wings', 'fryer', 'timber', 'glass', 'short', 'horn', 'metal'];
       const next = () => {
         if (this.ctx !== ctx) return;
         this.bufferFor(names.shift(), 0);

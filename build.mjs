@@ -4,7 +4,7 @@ import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
 const root=dirname(fileURLToPath(import.meta.url));
 const read=p=>readFileSync(join(root,p),'utf8');
-const parts=['physics','audio','pigeons','fx','harbor-life','view','game'];
+const parts=['physics','audio','pigeons','fx','harbor-life','contacts','shop','pier','view','game'];
 let page=read('index.html')
   .replace('<link rel="stylesheet" href="style.css">',()=>'<style>'+read('style.css')+'</style>')
   .replace(/<script src="([^"]+)"><\/script>/g,(_,path)=>{
