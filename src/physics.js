@@ -53,6 +53,7 @@
       this._world = new P.World(V(0, GRAVITY));
       this._windState = (this._seed ?? Math.random() * 0x100000000) >>> 0;
       this.windDrift = 0;
+      this.raider = null;
       this._platform = this._world.createBody({position: V(0, 0.75)});
       // Compensate for Box2D's rounded collision skin at resting contacts.
       this._platform.createFixture(P.Box(2.3925, 0.7425), {friction: 0.86, restitution: 0.035});
@@ -109,7 +110,8 @@
       }, this._trolley, body));
       this._load = {box: this.held, body};
       this._flight = null;
-      this.raider = null;
+      // A stunned bird may still be leaving as the next load arrives.
+      if (!this.raider?.prevPhase) this.raider = null;
       // Left on 9, right on 12, then switch sides every other load.
       const raid = this._raidsEnabled && (id === 9 || (id >= 12 && id % 2 === 0));
       this._raid = raid ? {id, dir: id === 9 || id % 4 === 2 ? 1 : -1, y, wait: 0.35} : null;
@@ -249,11 +251,12 @@
         this._impact = null;
         this.onEvent(hit);
       }
+      if (this.raider?.prevPhase || (!lost && (this._raid || this.raider))) this._flyby(input.viewWidth);
       if (this.phase === 'over') return;
-      if (!lost && (this._raid || this.raider)) this._flyby(input.viewWidth);
       if (lost) {
         this.phase = 'over';
-        this._flight = this._raid = this.raider = null;
+        this._flight = this._raid = null;
+        if (!this.raider?.prevPhase) this.raider = null;
         this._reload = null;
         this._trolley.setLinearVelocity(V(0, 0));
         this._blast(lost);
@@ -286,11 +289,13 @@
         return;
       }
       const r = this.raider;
+      const oldY = r.y;
       r.age += DT;
       if (r.phase === 'warn') {
         const a = r.age * 2 * Math.PI;
         r.x = -r.dir * (r.side - 0.23 * (1 - Math.cos(a)));
         r.y = r.base + 2.4 + 0.19 * Math.sin(a);
+        if (this._flight && this._birdContact(r, this._flight, oldY)) return;
         if (r.age >= 1 - 1e-9) {
           r.phase = 'dive';
           r.age = 0;
@@ -300,10 +305,35 @@
         r.x = r.dir * (r.speed * r.age - r.side);
         r.y = r.base + 2.4 - 1.95 * f * f * (3 - 2 * f);
         const piece = this._load || this._flight;
-        if (piece && this._ram(r, piece)) return;
+        if (piece && this._birdContact(r, piece, oldY)) return;
         if (r.dir * r.x >= r.half - 0.5) {
           r.phase = 'exit';
           r.age = 0;
+        }
+      } else if (r.phase === 'stunned') {
+        // Peel away to one side below the crate, then recover into the climb.
+        const t = Math.min(1, r.age), left = 1 - t;
+        r.x = r.hitX + r.kick * (1 - left ** 6) + r.vx * t * left ** 2;
+        r.y = r.hitY + 2 * (1 - left ** 3) + 5 * r.power * t * left - 1.25 * t * t;
+        // Keep the breast clear while the rotating bottom edge passes over it.
+        // Resolve any remaining overlap on the bird alone.
+        if (this._flight?.box.id === r.id) {
+          const {body, box} = this._flight;
+          const p = body.getLocalPoint(V(r.x, r.y));
+          const dx = Math.max(0, Math.abs(p.x) - box.w / 2);
+          if (dx < BIRD_RADIUS && p.y > 0) {
+            const limit = box.h / 2 + Math.sqrt(BIRD_RADIUS ** 2 - dx ** 2);
+            if (p.y < limit) {
+              const outside = body.getWorldPoint(V(p.x, limit));
+              r.x = outside.x;
+              r.y = outside.y;
+            }
+          }
+        }
+        if (t >= 1 - 1e-9) {
+          r.phase = 'exit';
+          r.age = 0;
+          r.speed = Math.max(r.speed, (r.half + 1 - r.dir * r.x) / 0.8);
         }
       } else if (r.phase === 'bounce') {
         const f = Math.min(1, r.age / 0.85);
@@ -311,19 +341,42 @@
         r.y = r.hitY - 1.75 * f - 0.45 * Math.sin(Math.PI * f);
         if (f >= 1 - 1e-9) this.raider = null;
       } else {
-        r.x += r.dir * r.speed * DT;
+        const takeoff = r.prevPhase ? Math.min(1, r.age / 0.15) : 1;
+        r.x += r.dir * r.speed * takeoff * DT;
         r.y -= 3 * DT;
         if (r.dir * r.x >= r.half + 1) this.raider = null;
       }
     }
 
-    _ram(r, piece) {
+    _birdContact(r, piece, oldY) {
       const {body, box} = piece;
       // Test the breast circle in the rotated crate's frame, ignoring the yoke.
       const p = body.getLocalPoint(V(r.x, r.y));
       const hit = V(clamp(p.x, -box.w / 2, box.w / 2), clamp(p.y, -box.h / 2, box.h / 2));
       if ((p.x - hit.x) ** 2 + (p.y - hit.y) ** 2 > BIRD_RADIUS ** 2) return false;
       const point = body.getWorldPoint(hit);
+      // Only a downward-facing contact from a descending, unsupported crate
+      // can stun. A side swipe during the dive still pushes the crate.
+      const down = r.y - point.y;
+      const vy = body.getLinearVelocityFromWorldPoint(point).y;
+      if (piece === this._flight && box.vy > 0 && vy > Math.max(0, (r.y - oldY) / DT) &&
+          r.y > box.y && down > Math.abs(r.x - point.x)) {
+        r.prevPhase = r.phase;
+        r.prevAge = r.age;
+        r.phase = 'stunned';
+        r.age = 0;
+        r.hitX = r.x;
+        r.hitY = r.y;
+        r.power = clamp(vy / 6, 0.4, 1);
+        r.vx = box.vx;
+        // Slip out by the nearer edge, allowing for the crate's motion.
+        const side = Math.sign(p.x - 0.1 * box.vx * Math.abs(box.vx)) || r.dir;
+        const room = r.half - side * r.x - 0.6;
+        r.kick = room >= 0.5 ? side * Math.min(2.1, room) : -side * 2.1;
+        this.onEvent({type: 'airStun', id: r.id, dir: r.dir, x: r.x, y: r.y, power: r.power});
+        return true;
+      }
+      if (r.phase !== 'dive') return false;
       body.applyLinearImpulse(V(r.dir * RAM_IMPULSE, 0), point, true);
       readBox(piece);
       r.phase = 'bounce';

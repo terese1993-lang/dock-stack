@@ -281,6 +281,7 @@ for (const airborne of [false, true]) {
   run(g, 0.9, input);
   assert.equal(g.raider, null);
   assert.equal(events.filter(e => e.type === 'ram').length, 1);
+  assert.equal(events.filter(e => e.type === 'airStun').length, 0);
   if (!airborne) {
     place(g, input.target, 2);
     assert.equal(g.points, 900);
@@ -307,6 +308,7 @@ for (const airborne of [false, true]) {
   assert.ok(exited);
   assert.equal(g.raider, null);
   assert.equal(events.filter(e => e.type === 'ram').length, 0);
+  assert.equal(events.filter(e => e.type === 'airStun').length, 0);
   assert.equal(g.points, 900);
   const pending = ninthLoad().g;
   run(pending, 0.5);
@@ -317,6 +319,54 @@ for (const airborne of [false, true]) {
   near(pending.held.x, 0);
   console.log('Raid timing, impact, early release, untouched stack and reset: PASS');
 }
+
+// A descending lower face can knock the bird down during a warning or dive.
+// Compare with an identical release in an empty sky, including interpolated poses.
+for (const [viewWidth, target, release, phase] of [
+  [10, -4, 0.75, 'warn'], [18, -4, 1.2, 'dive'], [9, 0, 0.9, 'dive'], [10, -1, 1.15, 'dive']
+]) {
+  const {g, events} = ninthLoad(), control = ninthLoad(false).g;
+  const input = {viewWidth, target};
+  for (const game of [g, control]) {
+    run(game, release, input);
+    assert.ok(game.drop());
+  }
+  const gap = r => {
+    const p = g._pieces[8].body.getLocalPoint(planck.Vec2(r.x, r.y));
+    const b = g.boxes[8];
+    return Math.hypot(Math.max(0, Math.abs(p.x) - b.w / 2), Math.max(0, Math.abs(p.y) - b.h / 2));
+  };
+  let hit, fell = false, flew = false;
+  for (let tick = 0; tick < 360; tick++) {
+    g.step(dt, input);
+    control.step(dt, input);
+    const r = g.raider;
+    if (r?.phase === 'stunned') {
+      if (!hit) {
+        hit = events.find(e => e.type === 'airStun');
+        assert.ok(hit && hit.id === 9 && hit.dir === 1 && hit.power > 0 && hit.power <= 1);
+        assert.equal(r.prevPhase, phase);
+        assert.ok(r.prevAge > 0);
+        near(r.age, 0);
+        near(r.hitX, hit.x);
+        near(r.hitY, hit.y);
+        near(r.power, hit.power);
+        assert.ok(gap(r) <= 0.281 && g.boxes[8].y < r.y && g.boxes[8].vy > 0);
+        assert.equal(g.phase, 'fall');
+      }
+      if (r.age > 0) assert.ok(gap(r) >= 0.28 - 1e-7, 'falling bird re-entered the crate');
+      if (r.y > hit.y + 1 && Math.abs(r.x - hit.x) > 0.4) fell = true;
+      assert.deepEqual(g.sampleBoxes()[8], control.sampleBoxes()[8]);
+    }
+    if (hit && r?.phase === 'exit' && r.y < hit.y) flew = true;
+  }
+  assert.ok(hit && fell && flew);
+  assert.equal(g.raider, null);
+  assert.equal(events.filter(e => e.type === 'airStun').length, 1);
+  assert.equal(events.filter(e => e.type === 'ram').length, 0);
+  assert.deepEqual(g.boxes, control.boxes);
+}
+console.log('Overhead hits, stun recovery and unchanged cargo motion: PASS');
 
 // Same input durations at different display refresh rates.
 {

@@ -20,6 +20,8 @@
      if(!view.reduced&&lastTouch&&navigator.userActivation?.hasBeenActive&&
         !view.blast&&view.t-view.hitAt>.09)navigator.vibrate?.(10);
    };
+   // The bird takes the hit. Leave the weight and timing of the drop alone.
+   view.onAirHit=(pan,power)=>audio.play('birdHit',.72+.28*power,pan);
    function wind(){
      const drift=sim.windDrift,direction=drift>0?'右':'左';
      const meter=$('wind'),strength=Math.abs(drift);
@@ -76,6 +78,7 @@
    }
    function event(e){
      const pan=Math.max(-1,Math.min(1,(e.x||0)/view.limit));
+     if(e.type==='airStun'){view.onAirHit(pan,e.power);return}
      view.event(e);
      audio.play(e.type==='land'?e.grade:e.type,e.power??.94,pan);
      if(!view.reduced&&navigator.vibrate&&lastTouch&&navigator.userActivation?.hasBeenActive){

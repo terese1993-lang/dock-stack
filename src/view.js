@@ -21,6 +21,25 @@
  }
  function canvas(w,h){const layer=document.createElement('canvas');layer.width=w;layer.height=h;return layer}
  const art={};
+ // Sweep the box and the bird together. Both may travel a full bird width
+ // between frames, in opposite directions. Coordinates are CSS pixels.
+ function touches(load,parts,previous=parts){
+   const {x,y,dx,dy,a,da,hw,hh,radius}=load;
+   for(let i=0;i<parts.length;i++){
+     const p=parts[i],old=previous[i]||p;
+     const rx=old.x-x,ry=old.y-y,mx=p.x-old.x-dx,my=p.y-old.y-dy;
+     const extent=radius+max(p.r,old.r);
+     if(abs(rx)>extent+abs(mx)||abs(ry)>extent+abs(my))continue;
+     const travel=Math.hypot(mx,my)+radius*abs(da);
+     const steps=clamp(Math.ceil(travel/max(1,p.r*.7)),1,48);
+     for(let j=0;j<=steps;j++){
+       const f=j/steps,angle=a+f*da,u=cos(angle),v=sin(angle);
+       const px=rx+f*mx,py=ry+f*my,r=old.r+(p.r-old.r)*f;
+       if(max(0,abs(px*u+py*v)-hw)**2+max(0,abs(py*u-px*v)-hh)**2<=r*r)return true;
+     }
+   }
+   return false;
+ }
  class Port{
   static async load(){
     await Promise.all(Object.entries(urls).map(async ([key,path])=>{
@@ -50,7 +69,8 @@
   reset(){
     this.t=this.ascend=this.x=this.shock=this.sunken=0;this.release=this.flash=this.blast=null;
     this.power=this.velocity=this.spin=0;this.bumpAt=this.brakeAt=this.hitAt=-2;
-    this.falls=new WeakMap();this.scarePower=this.wind=this.dust=0;this.hit=null;
+    this.falls=new WeakMap();this.airParts=new Map();this.scarePower=this.wind=this.dust=0;this.hit=null;
+    this.flyers=this.harbor.resetFlight();
     this.birds.reset();this.fx.reset();this.kind=-1;this.spawnAt=-2;this.zoom=1;
   }
   resize(){
@@ -63,7 +83,7 @@
     });
     this.s0=min(w/9.27,h*(this.portrait?.070:h<540?.079:.084));
     this.base=h*(h<540?.73:this.portrait?.736:.738);
-    this.falls=new WeakMap();
+    this.falls=new WeakMap();this.airParts=new Map();
     this.c.imageSmoothingQuality='medium';
     this.bg=canvas(this.cv.width,this.cv.height);
     const c=this.bg.getContext('2d'),img=this.portrait?art.mobile:art.harbor;
@@ -119,37 +139,40 @@
     else if(e.type==='land'&&abs(e.x)>1.75&&this.dockY<this.h)this.scarePower=.36;
   }
   checkBirds(boxes){
-    // Birds live on the painted piers. Sweep the actual rotated load across
-    // their animated silhouettes in CSS pixels. Never steer the rigid body.
     const {s,w,h,birds,seats}=this;
     if(this.blast&&!this.scarePower)return;
+    const previous=this.airParts;
+    this.airParts=new Map();
+    const flying=birds.airborneTargets();
+    for(const b of this.flyers){
+      if(!b.stun)flying.push({bird:b,x:b.x,y:b.y,parts:b.parts()});
+    }
+    for(const target of flying){
+      const key=target.bird??target.index;
+      target.previous=previous.get(key);
+      this.airParts.set(key,target.parts);
+    }
+    // Use the unshaken projection so camera feedback cannot manufacture hits.
     for(const box of boxes){
       if(box.vy<=.12){this.falls.delete(box);continue}
       const sinking=box.id===this.sunken;
-      const end={x:sinking?this.blast.x:box.x,y:sinking?1.5:box.y,a:box.a};
+      const end={x:w*.5+((sinking?this.blast.x:box.x)-this.x)*s,
+                 y:this.base+((sinking?1.5:box.y)+this.ascend)*s,a:box.a};
       const start=this.falls.get(box)||end;
       this.falls.set(box,end);
       const hw=box.w*s*.5,hh=box.h*s*.5;
-      const dx=(end.x-start.x)*s,dy=(end.y-start.y)*s,da=end.a-start.a;
-      const x=w*.5+(start.x-this.x)*s,y=this.base+(start.y+this.ascend)*s;
-      const radius=Math.hypot(hw,hh);
+      const load={...start,dx:end.x-start.x,dy:end.y-start.y,da:end.a-start.a,
+                  hw,hh,radius:Math.hypot(hw,hh)};
+      const power=clamp(Math.hypot(box.vx,box.vy)/11,.35,1);
+      for(const target of flying){
+        const {x,y,parts,bird,index}=target;
+        if(x<0||x>w||y<0||y>h||!touches(load,parts,target.previous))continue;
+        const hit=bird?bird.stunAt(this.t,w,h,power,end.x,hw,hh,end.a,box.vx*s):birds.hitAirborne(index,power);
+        if(hit)this.onAirHit?.(2*x/w-1,power);
+      }
       for(const [i,spot] of seats.entries()){
-        if(spot.y-spot.size>h||!birds.canHit(i)||spot.y-spot.size>y+dy+radius||
-           abs(spot.x-x)>radius+abs(dx)+spot.size)continue;
-        const parts=birds.hurtboxes(i);
-        const steps=clamp(Math.ceil((Math.hypot(dx,dy)+radius*abs(da))/(spot.size*.24)),1,24);
-        for(let j=0;j<=steps;j++){
-          const f=j/steps,a=start.a+f*da,u=cos(a),v=sin(a);
-          if(!parts.some(part=>{
-            const px=part.x-x-f*dx,py=part.y-y-f*dy;
-            return max(0,abs(px*u+py*v)-hw)**2+max(0,abs(py*u-px*v)-hh)**2<=part.r**2;
-          }))continue;
-          const power=clamp(Math.hypot(box.vx,box.vy)/11,.35,1);
-          if(birds.hit(i,spot.x<w*.5?1:-1,power)){
-            this.onBirdHit?.(2*spot.x/w-1,power);
-          }
-          break;
-        }
+        if(spot.y-spot.size>h||!birds.canHit(i)||!touches(load,birds.hurtboxes(i)))continue;
+        if(birds.hit(i,spot.x<w*.5?1:-1,power))this.onBirdHit?.(2*spot.x/w-1,power);
       }
     }
     if(this.scarePower&&birds.scare(this.scarePower))this.onWings?.();
@@ -202,7 +225,10 @@
     c.setTransform(1,0,0,1,0,0);c.drawImage(this.bg,0,0);c.setTransform(d,0,0,d,0,0);
     this.industry();
     this.harbor.draw(c,w,h,this.clock,this.portrait,this.reduced);
+    const gap=max(.30*h,this.base+(rise+sim.top-2.72)*s);
+    this.harbor.updateFlight(t,dt,w,h,gap,s,sim.phase==='over');
     this.district(dt,clamp(rise*s0*.31,0,.54*h),boxes);
+    for(const b of this.flyers)if(!b.stun)this.birds.drawFlyer(c,b,this.reduced);
     c.save();c.translate(ox,oy);c.scale(s,s);
     if(oy<h+s*.1)this.platform(c);
     for(const box of boxes){
@@ -221,6 +247,7 @@
     this.fx.draw(c,dt);
     c.restore();
     this.birds.drawFront(c,this.seats);
+    for(const b of this.flyers)if(b.stun)this.birds.drawFlyer(c,b,this.reduced);
     // A compact screen can put the hanging load near a readout. Clear its silhouette.
     for(const [el,bounds] of this.hud){
       if(!bounds)continue;

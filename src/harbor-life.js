@@ -200,28 +200,58 @@
     }
   }
 
-  function gulls(c,w,h,t,portrait) {
-    const period=24, phase=t+6, u=(phase%period)/14;
-    if(u>1)return;
-    const pass=Math.floor(phase/period), scale=min(w/800,h/780);
-    c.save();
-    c.translate(w*(-.14+1.28*u),h*(.36+.08*sin(pass*13)-.058*sin(4*u)));
-    c.scale(scale,scale);
-    c.globalAlpha*=.64;
-    for(let i=0;i<(portrait?5:7);i++) {
-      const j=Math.ceil(i/2), side=i%2?1:-1;
-      const x=-j*38-12*sin(i*9+t*.6),y=j*side*13+8*sin(2*t+i);
-      const span=10+3*sin(i*11), dy=(sin(t*(5+.34*cos(i))+6*i)*.55-.25)*span;
-      c.fillStyle='#1d3932';
-      c.beginPath();
-      c.moveTo(x-span,y+dy);
-      c.quadraticCurveTo(x-span*.6,y-5+dy*.4,x,y);
-      c.quadraticCurveTo(x+span*.5,y-4+dy*.5,x+span,y+dy*.7);
-      c.quadraticCurveTo(x+span*.43,y-1+dy*.5,x,y+3);
-      c.quadraticCurveTo(x-span*.6,y-2+dy*.4,x-span,y+dy);
-      c.fill();
+  // The old silhouettes crossed the drop lane without a position to hit.
+  // Fly actual pigeons through the gap, on a schedule independent of the claw.
+  class CrossingPigeon {
+    constructor(start, dir, duration, lane, pied) {
+      this.start=start; this.dir=dir; this.duration=duration;
+      this.lane=lane; this.pied=pied; this.stun=null;
     }
-    c.restore();
+
+    move(t,w,h,gap,s) {
+      const age=t-this.start;
+      const size=this.size=min(58,max(23,s*.78));
+      const speed=(w+size*2.6)/this.duration;
+      this.beat=age*24+1.2*sin(age*3.6);
+      if (!this.stun) {
+        this.x=w*.5+this.dir*(age-this.duration*.5)*speed;
+        this.y=gap+s*(this.lane+.21*sin(age*2.2)+.045*sin(this.beat));
+        this.pitch=-.13+.11*cos(age*2.2)+.045*cos(this.beat);
+      } else {
+        const hit=this.stun, u=hit.age=t-hit.time;
+        // Carry the bird's momentum through contact, sag under the blow,
+        // then climb and accelerate away. Its path no longer tracks the tower.
+        // The hit feathers and the tumble share an origin through a resize.
+        const x=hit.x=hit.u*w, y=hit.y=hit.v*h;
+        const recover=smooth((u-.47)/.94);
+        const recoil=1-(1-clamp(u/.2))**2;
+        const drift=u-(1-Math.exp(-5*u))/5;
+        const fly=max(0,u-.68);
+        this.x=x+hit.kick*size*recoil+this.dir*speed*(.17*drift+.94*(fly-(1-Math.exp(-4*fly))/4));
+        this.y=y+size*((1.58+.48*hit.power)*(1-Math.exp(-7*u))-3.43*recover+.08*sin(14*u)*recover);
+        this.pitch=hit.pitch*(1-recover)-.22*recover;
+      }
+      return this.dir*(this.x-w*.5)<w*.5+size*1.7;
+    }
+
+    parts() {
+      const {x,y,size,dir,pitch}=this, u=cos(pitch),v=sin(pitch);
+      return [{x,y,r:size*.32},
+        {x:x+dir*size*(.43*u+.08*v),y:y+size*(.43*v-.08*u),r:size*.195}];
+    }
+
+    stunAt(t,w,h,power,cx,hw,hh,angle,vx) {
+      if (this.stun) return false;
+      // Glancing blows push the bird back. A central hit carries it past
+      // the leading edge of the moving crate before the crate overtakes it.
+      const span=abs(cos(angle))*hw+abs(sin(angle))*hh;
+      const offset=this.x-(cx+.16*vx);
+      let side=offset*this.dir<-.55*span?-this.dir:this.dir;
+      if (side*(this.x-w*.5)>w*.5-this.size*1.65) side=-side;
+      const kick=side*max(.58,min(3.6,(span-side*offset)/this.size+.83));
+      this.stun={x:this.x,y:this.y,u:this.x/w,v:this.y/h,kick,pitch:this.pitch,time:t,age:0,power};
+      return true;
+    }
   }
 
   const droneShape = new Path2D('M-8 1L-15 -4H-20V-8H-11L-6 -3H6L11 -8H20V-4H15L8 1L5 4H-5Z');
@@ -257,12 +287,29 @@
   }
 
   globalThis.HarborLife = class HarborLife {
-    constructor() { this.boat=tug(); }
+    constructor() { this.boat=tug(); this.resetFlight(); }
+
+    resetFlight() {
+      this.flyers=[]; this.pass=0; this.nextPass=0; this.gap=null;
+      return this.flyers;
+    }
+
+    updateFlight(t,dt,w,h,gap,s,over) {
+      if (!dt || this.gap===null) this.gap=gap;
+      else this.gap+=(gap-this.gap)*(1-Math.exp(-dt*4));
+      if (!over && t>=this.nextPass) {
+        const n=this.pass++,dir=n%2?-1:1;
+        this.flyers.push(new CrossingPigeon(this.nextPass,dir,4.6+.36*sin(n*3.8),.38*sin(n*2.1),n%3===0));
+        this.nextPass+=5.15+.48*sin(n*5);
+      }
+      for (let i=this.flyers.length-1;i>=0;i--) {
+        if (!this.flyers[i].move(t,w,h,this.gap,s)) this.flyers.splice(i,1);
+      }
+    }
 
     draw(c,w,h,t,portrait,reduced) {
       c.save();
       if(reduced)t=0;
-      gulls(c,w,h,t,portrait);
       drone(c,w,h,t,portrait);
       const s=min(w/(portrait?880:1450),h/(portrait?1240:870));
       const trip=t/(portrait?32:46)+(portrait?.203:.297);
