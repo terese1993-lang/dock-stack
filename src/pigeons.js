@@ -204,12 +204,37 @@
         c.translate(sign * 28 + dx * drag + 28 * age * sin(turn), -44 - dy * drag + 306 * (age - drag));
         c.rotate(turn + .63 * sin(turn));
         c.scale(1, .55 + .45 * Math.abs(cos(turn)));
-        paint(c, i % 3 ? '#ffffee' : '#c2deeb',
-          'M-29 5Q-8 -25 21 -3L11 -2L22 1L16 6L5 4L10 8Q-5 16 -29 5Z', 4);
-        paint(c, '#728ca0', 'M-22 4Q-1 -6 30 6L29 9Q3 0 -22 4Z');
+        feather(c, i % 3);
       }
       c.restore();
     }
+  }
+
+  function feather(c, white) {
+    paint(c, white ? '#ffffee' : '#c2deeb',
+      'M-29 5Q-8 -25 21 -3L11 -2L22 1L16 6L5 4L10 8Q-5 16 -29 5Z', 4);
+    paint(c, '#728ca0', 'M-22 4Q-1 -6 30 6L29 9Q3 0 -22 4Z');
+  }
+
+  // A few loose feathers stay at the tap, with no impact flash or dizzy stars.
+  function flutter(c, {x, y, size, age, reduced}) {
+    c.save();
+    c.translate(x, y);
+    c.scale(size / 100, size / 100);
+    c.globalAlpha *= 1 - ease((age - .42) / .37);
+    const lift = 1 - Math.exp(-age * 8);
+    for (let i = 0; i < (reduced ? 2 : 4); i++) {
+      const side = i % 2 ? 1 : -1, k = age * 9 + 2.3 * i;
+      const s = .43 + .09 * (i % 3);
+      c.save();
+      c.translate(side * (26 + (36 + i * 19) * lift) + 11 * sin(k),
+        -17 - (43 + i * 16) * lift + 195 * age * age + 12 * cos(k));
+      c.rotate(side * (.72 * k + .41 * sin(k)));
+      c.scale(s, s * (.66 + .34 * cos(k)));
+      feather(c, i !== 1);
+      c.restore();
+    }
+    c.restore();
   }
 
   function stars(c, age) {
@@ -304,6 +329,40 @@
     return { x, y, yaw, pitch, squat: 0, bank, turn, air, spread: air, beat };
   }
 
+  function startle(b, x, w, reduced) {
+    const {spot, pose} = b;
+    const start = b.flight ? flightPose(b) : course(pose.walk, 0, 1, 0, 0, 0);
+    const face = spot.face < 0 ? -1 : 1;
+    const unit = spot.size / 100, cx = spot.x + start.x * unit * face;
+    // Go away from the finger, but turn inward near the edge of the screen.
+    const side = cx < spot.size * 2 ? 1 : w - cx < spot.size * 2 ? -1 : cx > x ? 1 : -1;
+    const room = (side > 0 ? w - cx : cx) / unit - 85;
+    const dx = side * face * Math.max(0, Math.min(room, reduced ? 60 : 172));
+    const peak = Math.max(112 - spot.y / unit, Math.min(-85, start.y - (reduced ? 104 : 229)));
+    dropFry(b);
+    b.flight = { age: 0, duration: 1.43, arrival: 0, start: pose, rest: groundPose(0),
+      poke: {start, dx, peak, reduced} };
+  }
+
+  function startledPose({age, poke, stun}) {
+    const {start, dx, peak, reduced} = poke;
+    const lift = 1 - (1 - clamp(age / .49)) ** 2, land = ease((age - .48) / 1.02);
+    const air = (start.air + (1 - start.air) * ease(age / .13)) * (1 - ease((age - 1.35) / .2));
+    const side = Math.sign(dx || 1), returning = -Math.sign(start.x + dx || 1);
+    const turn = start.turn + (side - start.turn) * ease(age / .23)
+      + (returning - side) * ease((age - .35) / .31) + (1 - returning) * ease((age - 1.13) / .29);
+    const beat = (start.air > 0 ? start.beat : 1.2) + age * (reduced ? 20 : 27) + 2 * pi * ease(age / (reduced ? .72 : .42));
+    const x = (start.x + dx * lift) * (1 - land);
+    let y = (start.y + (peak - start.y) * lift) * (1 - land) + air * ease(age / .12) * 3 * sin(beat);
+    if (stun) y += Math.min(142, Math.max(0, -y * .9)) * pulse(stun.age, 0, 1, .43);
+    const pitch = start.pitch * (1 - ease(age / .18))
+      - .52 * pulse(age, 0, .57, .14) + .26 * sin(pi * land) - .28 * pulse(age, 1.26, 1.55, .13);
+    const f = course(x, y, turn, beat, air, pitch);
+    f.spread = Math.max(air, (.55 + .45 * ease(age / .08)) * (1 - ease((age - 1.39) / .23)));
+    f.squat = 7 * pulse(age, 1.43, 1.67, .11);
+    return f;
+  }
+
   function dropFry(b) {
     if (b.fry) {
       const f = b.flight ? flightPose(b) : course(b.pose.walk, 0, 1, 0, 0, 0);
@@ -374,6 +433,7 @@
   // Positions are relative to the perch in units of one hundredth of a bird.
   function flightPose(bird) {
     const { flight, pose } = bird;
+    if (flight.poke) return startledPose(flight);
     if (flight.trip) return snackPose(bird);
     const { age, duration, range, height, stun } = flight;
     const u = clamp((age - .085) / duration);
@@ -409,10 +469,10 @@
     return flight?.trip && !flight.flee && flight.age >= 1.1 && flight.age <= 1.73;
   }
 
-  function flyingTarget(bird, index) {
+  function flyingTarget(bird, index, pointer = false) {
     const { spot, flight, pose } = bird;
     if (!flight || flight.strike || flight.stun
-      || (!flight.trip && (flight.age <= .085 || flight.age >= flight.duration + .085))) return;
+      || (!pointer && !flight.trip && ((!flight.poke && flight.age <= .085) || flight.age >= flight.duration + .085))) return;
     const f = flightPose(bird);
     const scale = spot.size / 100, dx = (spot.face < 0 ? -1 : 1) * scale;
     const x = spot.x + f.x * dx, y = spot.y + (f.y - 45) * scale;
@@ -603,6 +663,8 @@
       this.birds = [];
       this.shop = null;
       this.hunger = 1.4;
+      this.flurries = [];
+      this.raiderTarget = this.raiderReaction = null;
     }
 
     snack(sx, sy, a, broken, reduced) {
@@ -634,6 +696,40 @@
         if (target) targets.push(target);
       });
       return targets;
+    }
+
+    // CSS pixels, as drawn. Choose only one bird even with overlapping touch halos.
+    poke(x, y, flyers, t, w, h, margin = 0, probe = false) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      let best = null, distance = margin;
+      const consider = (bird, parts, size) => {
+        if (!parts) return;
+        for (const part of parts) {
+          const d = Math.hypot(x - part.x, y - part.y) - part.r - size * (part === parts[0] ? .14 : .07);
+          if (d <= distance) {
+            best = {bird, size, chest: parts[0]};
+            distance = d;
+          }
+        }
+      };
+      this.birds.forEach((bird, i) => {
+        if (bird.gone || bird.flight?.leave) return;
+        consider(bird, bird.flight ? flyingTarget(bird, i, true)?.parts : this.hurtboxes(i), bird.spot.size);
+      });
+      for (const b of flyers) if (!b.stun) consider(b, b.parts(), b.size);
+      const raider = this.raiderTarget;
+      if (raider) consider(raider.bird, raider.parts, raider.size);
+      if (!best || probe) return !!best;
+
+      const {bird, size, chest} = best, reduced = !!this.shop?.reduced;
+      if (bird === raider?.bird) this.raiderReaction = {bird, age: 0};
+      else if (bird.spot) {
+        startle(bird, x, w, reduced);
+        if (bird === this.birds[0]) this.hunger = Math.max(this.hunger, 2);
+      } else bird.dodge(t, h, reduced);
+      if (this.flurries.length >= 5) this.flurries.shift();
+      this.flurries.push({x: chest.x, y: chest.y, size, age: 0, reduced});
+      return true;
     }
 
     hitAirborne(index, power = 1) {
@@ -688,6 +784,12 @@
     }
 
     draw(c, dt, spots, afterPose) {
+      this.raiderTarget = null;
+      if (dt > 0) {
+        if (this.raiderReaction && (this.raiderReaction.age += dt) >= .4) this.raiderReaction = null;
+        for (const f of this.flurries) f.age += dt;
+        while (this.flurries[0]?.age >= .79) this.flurries.shift();
+      }
       this.birds.length = spots.length;
       spots.forEach((spot, i) => {
         const b = this.birds[i] || (this.birds[i] = {
@@ -725,7 +827,8 @@
           }
         }
         if (!b.flight) b.time += idle * b.rate;
-        b.pose = b.flight?.strike ? strikePose(b.flight.strike, b.flight.age) : groundPose(b.time);
+        const transition = b.flight?.strike || (b.flight?.poke && b.flight);
+        b.pose = transition ? strikePose(transition, b.flight.age) : groundPose(b.time);
         if (b.shop) foraging(b, dt);
       });
       // Register impacts before drawing so the first hit frame has no standing double.
@@ -752,6 +855,7 @@
 
     // Foreground pass in screen coordinates, after cargo and spray. Read-only.
     drawFront(c, spots) {
+      for (const f of this.flurries) flutter(c, f);
       spots.forEach(({x, y, size, face}, i) => {
         const b = this.birds[i], flight = b?.flight;
         if (!flight?.strike && !flight?.stun) return;
@@ -800,6 +904,15 @@
       }
       const warn = phase === 'warn', dive = phase === 'dive', hit = phase === 'bounce';
       const unit = .85 / 100;
+      // Project the current frame for taps. The simulation still owns the attack and collision.
+      if (!hit && c.getTransform) {
+        const m = c.getTransform(), inv = scale / m.a, size = .85 * scale;
+        const cx = (m.a * x + m.c * y + m.e) * inv, cy = (m.b * x + m.d * y + m.f) * inv;
+        this.raiderTarget = {bird: raider, size, parts: [
+          {x: cx, y: cy, r: .34 * size},
+          {x: cx + dir * size * .38, y: cy - size * .18, r: .21 * size}
+        ]};
+      }
       c.save();
       c.lineJoin = c.lineCap = 'round';
       if (hit) {
@@ -814,6 +927,11 @@
       c.scale(dir * unit, unit);
       if (warn) warning(c, age, scale, reduced);
       let {beat, pitch, spread} = raiderPose(phase, age, reduced);
+      if (!hit && this.raiderReaction?.bird === raider) {
+        const u = this.raiderReaction.age;
+        beat += 2 * pi * ease(u / .35);
+        pitch -= (reduced ? .12 : .27) * pulse(u, 0, .4, .085);
+      }
       if (dive) {
         c.save();
         c.rotate(pitch);

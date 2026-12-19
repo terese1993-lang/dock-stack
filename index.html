@@ -7,6 +7,21 @@
 <link rel="stylesheet" href="style.css">
 </head><body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<!-- Light only the painted faces. The wordmark's ink, chips and teal sides stay dark. -->
+<filter id="paintBevel" x="-22%" y="-28%" width="144%" height="165%" color-interpolation-filters="sRGB">
+ <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .95 1.55 .18 0 -1.08" result="bright"/>
+ <feComposite in="bright" in2="SourceAlpha" operator="in" result="paint"/>
+ <feOffset in="paint" dx=".62" dy=".92" result="down"/>
+ <feComposite in="paint" in2="down" operator="out" result="litEdge"/>
+ <feOffset in="paint" dx="-.76" dy="-1.25" result="up"/>
+ <feComposite in="paint" in2="up" operator="out" result="shadeEdge"/>
+ <feFlood flood-color="#152422" flood-opacity=".44"/>
+ <feComposite in2="shadeEdge" operator="in" result="shade"/>
+ <feFlood flood-color="#fff3ce" flood-opacity=".58"/>
+ <feComposite in2="litEdge" operator="in" result="glint"/>
+ <feComposite in="shade" in2="SourceGraphic" operator="atop" result="shaded"/>
+ <feComposite in="glint" in2="shaded" operator="atop"/>
+</filter>
 <symbol id="pause" viewBox="0 0 24 24"><path d="M5 3h5v18H5zm9 0h5v18h-5z"/></symbol>
 <symbol id="audio" viewBox="0 0 24 24"><path d="M2 8h4l6-5v18l-6-5H2z"/><path d="M15 8q4 4 0 8m3-11q7 7 0 14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
 <symbol id="mute" viewBox="0 0 24 24"><path d="M2 8h4l6-5v18l-6-5H2z"/><path d="m16 9 6 6m-6 0 6-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
@@ -18,14 +33,14 @@
 <symbol id="box" viewBox="0 0 24 24"><path d="m12 1 10 5.4v11L12 23 2 17.4v-11zm0 2L4.8 7l7.2 4 7.2-4zm-8 6v7l7 4V13zm9 4v7l7-4V9z" fill-rule="evenodd"/></symbol>
 </svg>
 <main id="game" aria-label="码头叠叠乐，吊爪叠箱游戏">
- <canvas id="scene" aria-label="拖动吊爪移动，点松爪放下箱子。也可按 A、D 移动，空格松爪。"></canvas>
+ <canvas id="scene" aria-label="拖动吊爪，点松爪投箱。按 A、D 移动，空格松爪。点鸽子让它飞起，点薯条店敲门。"></canvas>
  <div class="frame"></div>
  <header id="hud">
    <img id="wordmark" src="art/brand.webp" alt="码头叠叠乐 · Dock Stack">
    <section id="tally" aria-label="本局成绩">
     <div class="count"><span class="countIcon"><svg><use href="#box"/></svg></span><b id="score" aria-live="polite">0</b><span class="unit">分</span></div>
     <div class="record"><svg><use href="#trophy"/></svg><span>最佳</span> <b id="best">0</b></div>
-    <div id="difficulty" aria-label="难度"><span id="level">难度 1</span><i></i><i></i><i></i><i></i></div>
+    <div id="difficulty" class="moored" aria-label="货船航速"><svg id="course" aria-hidden="true" viewBox="0 0 24 24"><path class="anchor" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" d="M12 7v14M7 11h10M3 14Q4 20 12 21Q20 20 21 14M9.5 4.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0"/><path class="sailing" d="M1 4h6l7 8-7 8H1l7-8zm10 0h6l7 8-7 8h-6l7-8z"/></svg><span id="level">停泊</span><i></i><i></i><i></i><i></i></div>
    </section>
  </header>
  <nav id="menu" aria-label="游戏设置">
@@ -47,7 +62,7 @@
     <button id="release" class="action" aria-label="松爪"><svg><use href="#drop"/></svg><span>松爪</span><kbd>空格</kbd></button>
     <button id="goR" class="drive" aria-label="向右移动"><kbd>D</kbd><svg class="flip"><use href="#left"/></svg></button>
  </div>
- <div class="instruction" id="hint"><span id="intro">点任意位置移动吊爪，松爪投箱</span></div>
+ <div class="instruction" id="hint"><span id="intro">点松爪投箱，叠稳三箱后启航</span></div>
  <div id="boot"><img src="art/brand.webp" alt=""><progress aria-label="装载货物"></progress></div>
  <section id="veil" role="dialog" aria-modal="true" aria-labelledby="endTitle" hidden>
    <div class="plate">

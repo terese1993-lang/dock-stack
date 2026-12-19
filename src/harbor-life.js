@@ -208,6 +208,17 @@
       this.lane=lane; this.pied=pied; this.stun=null;
     }
 
+    dodge(t,h,reduced) {
+      // Start from the current deviation, including a second tap mid-dodge.
+      const start=(this.y-this.cruiseY)/this.size;
+      const rise=max(-2.4,(1.35*this.size-this.cruiseY)/this.size);
+      const peak=start>rise+.45?max(rise,start-(reduced?.47:1.24))
+        :min((h-this.cruiseY)/this.size-1,start+(reduced?.45:.95));
+      const age=t-this.start;
+      const offset=this.beat-(age*24+1.2*sin(age*3.6));
+      this.flare={t,start,peak,offset:Math.atan2(sin(offset),cos(offset))};
+    }
+
     move(t,w,h,gap,s) {
       const age=t-this.start;
       const size=this.size=min(58,max(23,s*.78));
@@ -215,8 +226,16 @@
       this.beat=age*24+1.2*sin(age*3.6);
       if (!this.stun) {
         this.x=w*.5+this.dir*(age-this.duration*.5)*speed;
-        this.y=gap+s*(this.lane+.21*sin(age*2.2)+.045*sin(this.beat));
+        this.y=this.cruiseY=gap+s*(this.lane+.21*sin(age*2.2)+.045*sin(this.beat));
         this.pitch=-.13+.11*cos(age*2.2)+.045*cos(this.beat);
+        if(this.flare){
+          const {t:when,start,peak,offset}=this.flare, u=t-when;
+          const up=1-(1-clamp(u/.25))**2, back=smooth((u-.24)/.52);
+          this.y+=size*(start+(peak-start)*up)*(1-back);
+          this.pitch+=.38*Math.sign(peak-start)*sin(PI*clamp(u/.35))-.16*peak*sin(PI*back);
+          this.beat+=offset*(1-back)+2*PI*smooth(u/.43);
+          if(u>=.76)this.flare=null;
+        }
       } else {
         const hit=this.stun, u=hit.age=t-hit.time;
         // Carry the bird's momentum through contact, sag under the blow,
@@ -242,6 +261,7 @@
 
     stunAt(t,w,h,power,cx,hw,hh,angle,vx) {
       if (this.stun) return false;
+      this.flare=null;
       // Glancing blows push the bird back. A central hit carries it past
       // the leading edge of the moving crate before the crate overtakes it.
       const span=abs(cos(angle))*hw+abs(sin(angle))*hh;

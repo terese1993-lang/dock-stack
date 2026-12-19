@@ -9,6 +9,8 @@
   const RELOAD = 0.4;
   const WIND_DECAY = 3;
   const BIRD_RADIUS = 0.28, RAM_IMPULSE = 2;
+  const SHIP_SPEEDS = [0, 0.30, 0.45, 0.60, 0.72]; // peak horizontal speed in m/s
+  const RAMP_SECONDS = 1.8;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const sizes = [[2.12, 1.5], [2.36, 1.32], [1.88, 1.73], [2.65, 1.02], [1.32, 1.95], [1.55, 1.18]];
   // Each group of six ships every profile once. First encounter is always the same.
@@ -50,11 +52,14 @@
     get level() { return Math.min(levels.length, 1 + Math.floor(this.score / 4)); }
 
     reset() {
+      this.tide = {stage: 0, x: 0, previous: 0, vx: 0, phase: 0,
+        rate: 0, amplitude: 1.5, targetRate: 0, targetSpeed: 0};
+      this._rampStart = this._rampTime = 0;
       this._world = new P.World(V(0, GRAVITY));
       this._windState = (this._seed ?? Math.random() * 0x100000000) >>> 0;
       this.windDrift = 0;
       this.raider = null;
-      this._platform = this._world.createBody({position: V(0, 0.75)});
+      this._platform = this._world.createKinematicBody(V(0, 0.75));
       // Compensate for Box2D's rounded collision skin at resting contacts.
       this._platform.createFixture(P.Box(2.3925, 0.7425), {friction: 0.86, restitution: 0.035});
       this._trolley = this._world.createKinematicBody(V(0, -HEIGHT - GRIP - CABLE));
@@ -168,6 +173,38 @@
       return this._display;
     }
 
+    samplePlatformX() {
+      const t = this.tide;
+      return t.previous + (t.x - t.previous) * clamp(this._accumulator / DT, 0, 1);
+    }
+
+    _updateCruise() {
+      const t = this.tide;
+      const stage = Math.min(Math.floor(this.score / 3), SHIP_SPEEDS.length - 1);
+      if (stage === t.stage) return;
+      this._rampStart = t.rate;
+      this._rampTime = 0;
+      t.stage = stage;
+      t.targetSpeed = SHIP_SPEEDS[stage];
+      t.targetRate = t.targetSpeed / t.amplitude;
+    }
+
+    _moveBarge() {
+      const t = this.tide;
+      if (!t.stage) return;
+      // Preserve phase through each acceleration. Planck moves the deck by
+      // velocity, and contact friction alone carries the load through turns.
+      if (this._rampTime < RAMP_SECONDS) {
+        this._rampTime = Math.min(RAMP_SECONDS, this._rampTime + DT);
+        const u = this._rampTime / RAMP_SECONDS;
+        t.rate = this._rampStart + (t.targetRate - this._rampStart) * u * u * (3 - 2 * u);
+      }
+      t.phase = (t.phase + t.rate * DT) % (2 * Math.PI);
+      t.previous = t.x;
+      t.vx = (t.amplitude * Math.sin(t.phase) - t.x) / DT;
+      this._platform.setLinearVelocity(V(t.vx, 0));
+    }
+
     step(dt, input = {}) {
       if (!Number.isFinite(dt) || dt <= 0) return;
       this._limit = input.limit > 0 && Number.isFinite(input.limit) ? input.limit : 4.6;
@@ -207,6 +244,7 @@
 
     _tick(input) {
       const lastX = this.crane.x;
+      this._moveBarge();
       if (this.phase === 'aim') this._drive(input);
       if (this._flight && this._flight.gust) {
         const gust = this._flight.gust;
@@ -225,6 +263,7 @@
         ));
       }
       this._world.step(DT, Math.min(80, 16 + this._pieces.length * 3), 8);
+      this.tide.x = this._platform.getPosition().x;
       const pivot = this._trolley.getPosition();
       this.crane.x = pivot.x;
       this.crane.y = pivot.y;
@@ -256,7 +295,8 @@
             this.onEvent({type:'scenery',id:b.id,x,y,hit});
           });
         }
-        if (b.vx * b.vx + b.vy * b.vy > 0.065 ** 2 || Math.abs(b.omega) > 0.05) still = false;
+        const relativeVX = b.vx - this.tide.vx;
+        if (relativeVX * relativeVX + b.vy * b.vy > 0.065 ** 2 || Math.abs(b.omega) > 0.05) still = false;
         if (!lost && b.y > 1.5) lost = b;
       }
       if (this._impact) {
@@ -441,7 +481,7 @@
       if (speed < 1 || (this._impact && speed <= this._impact.speed)) return;
       const first = a.getUserData(), second = b.getUserData();
       this._impact = {type: 'impact', id: Math.max(first ? first.id : 0, second ? second.id : 0),
-        rim: (!first || !second) && Math.abs((first || second).x) > 2.4,
+        rim: (!first || !second) && Math.abs((first || second).x - this._platform.getPosition().x) > 2.4,
         x: point.x, y: point.y, power: Math.min(1, speed / 10.5), speed};
     }
 
@@ -469,6 +509,7 @@
       if (!touching) return;
       this.top = this.boxes.reduce((t, b) => Math.min(t, topEdge(b)), 0);
       this.score++;
+      this._updateCruise();
       const error = offset === null ? Infinity : Math.abs(offset);
       const alignment = Math.min(normalY, Math.abs(Math.cos(box.a)));
       const perfect = error <= 0.14 && alignment >= Math.cos(3 * Math.PI / 180);

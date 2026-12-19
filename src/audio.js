@@ -4,7 +4,7 @@
   const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, Number(n) || 0));
   const tau = Math.PI * 2;
   const cooldown = new Map([
-    ['blast', 0.18], ['wings', 0.25], ['birdHit', 0.095], ['pigeon', 0.55],
+    ['knock', 0.23], ['castoff', .75], ['blast', 0.18], ['wings', 0.25], ['birdHit', 0.095], ['pigeon', 0.55],
     ['start', 0.17], ['brake', 0.155], ['bump', 0.19]
   ]);
 
@@ -136,6 +136,26 @@
       layer(at + 4, hz * 0.5, tail * 0.93, weight * 0.26, 0, 6);
     }
     switch (name) {
+      case 'knock':
+        // Two short knuckle strikes and a softer shop bell from the back room.
+        for(const at of [0,128]){
+          const f=at?1.07:1;
+          scrape(at,2650,30,.37);layer(at,335*f,118,.57,61);
+          layer(at,178*f,166,.38,34);layer(at,970*f,60,.15,98);
+        }
+        chime(288,1243,379,.096);
+        break;
+      case 'castoff':
+        // A short, slightly detuned two-reed ship whistle.
+        for(const hz of [156,157.6,233.8]){
+          layer(0,hz,842,.32,1.2,66);layer(15,hz*2,728,.12,2.2,54);
+          layer(32,hz*3,619,.11,2.3,59);
+        }
+        scrape(13,710,690,.12,27);
+        break;
+      case 'bell':
+        chime(0,659,495,.31);chime(138,989,497,.29);
+        break;
       case 'fryer':
         // A tin roof buckling, the fryer popping and loose change ringing.
         scrape(0,3900,116,.62);layer(1,79,347,.31,218,2);
@@ -425,7 +445,7 @@
     // Playback still builds a missing clip immediately if the user beats us to it.
     preparePierSounds() {
       const ctx = this.ctx;
-      const names = ['birdHit', 'blast', 'over', 'wings', 'fryer', 'timber', 'glass', 'short', 'horn', 'metal'];
+      const names = ['knock','castoff','bell','birdHit', 'blast', 'over', 'wings', 'fryer', 'timber', 'glass', 'short', 'horn', 'metal'];
       const next = () => {
         if (this.ctx !== ctx) return;
         this.bufferFor(names.shift(), 0);

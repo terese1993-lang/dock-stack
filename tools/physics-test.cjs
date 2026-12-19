@@ -4,6 +4,12 @@ const assert = require('node:assert/strict');
 globalThis.planck = require('../vendor/planck.min.js');
 require('../src/physics.js');
 
+// Isolate the wind, bird and tower fixtures that rely on fixed world positions.
+// tide-test.cjs plays the full shipping sequence with the unmodified controller.
+class MooredFixture extends YardPhysics {
+  _updateCruise() {}
+}
+
 const dt = 1 / 120;
 const near = (a, b, eps = 1e-7) => assert.ok(Math.abs(a - b) <= eps, a + ' expected near ' + b);
 const run = (g, seconds, input) => {
@@ -193,7 +199,7 @@ console.log('Landing grades, single bump and reset: PASS');
   const ranges = [[0.25, 0.42], [0.40, 0.60], [0.53, 0.78], [0.65, 0.95]];
   function climbInWind(hz) {
     const attacks = [];
-    const g = new YardPhysics(e => {
+    const g = new MooredFixture(e => {
       if (e.type === 'swoop' || e.type === 'ram') attacks.push([e.id, e.dir, e.type]);
     }, {seed: 42});
     const winds = [];
@@ -221,7 +227,7 @@ console.log('Landing grades, single bump and reset: PASS');
   assert.deepEqual(climbInWind(144), reference);
   const centred = [];
   for (const seed of [1, 42, 123456]) {
-    const g = new YardPhysics(undefined, {seed});
+    const g = new MooredFixture(undefined, {seed});
     for (let i = 0; i < 12 && g.phase === 'aim'; i++) place(g, 0, 4);
     assert.equal(g.phase, 'over');
     assert.ok(g.score >= 2 && g.points < g.score * 100);
@@ -232,7 +238,7 @@ console.log('Landing grades, single bump and reset: PASS');
 
 function ninthLoad(raids = true) {
   const events = [];
-  const g = new YardPhysics(e => events.push(e), {seed: 42, raids});
+  const g = new MooredFixture(e => events.push(e), {seed: 42, raids});
   for (let i = 0; i < 8; i++) place(g, -g.windDrift, 4);
   assert.equal(g.held.id, 9);
   assert.equal(g.raider, null);
@@ -385,7 +391,7 @@ console.log('Overhead hits, stun recovery and unchanged cargo motion: PASS');
 // Run through the four difficulty bands at fixed wall-clock inputs, not just a single drop.
 {
   function climb(hz) {
-    const g = new YardPhysics(undefined, {wind:false, raids:false});
+    const g = new MooredFixture(undefined, {wind:false, raids:false});
     const peaks = [0, 0, 0, 0];
     for (let i = 0; i < 16; i++) {
       const level = Math.min(4, 1 + Math.floor(i / 4));
@@ -413,7 +419,7 @@ console.log('Overhead hits, stun recovery and unchanged cargo motion: PASS');
 
 // Repeatedly pass real controller input. No direct positioning or locked lower floors.
 for (const [count, aimTime, spread] of [[12, 1.75, 0], [12, 3, 0.20], [36, 5, 0]]) {
-  const g = new YardPhysics(undefined, {wind:false, raids:false});
+  const g = new MooredFixture(undefined, {wind:false, raids:false});
   const types = new Map();
   for (let i = 0; i < count; i++) {
     const prev = g.top;
@@ -473,7 +479,7 @@ for (const [count, aimTime, spread] of [[12, 1.75, 0], [12, 3, 0.20], [36, 5, 0]
 // A leaning load must disturb boxes that have already been credited.
 {
   const events = [];
-  const g = new YardPhysics(e => events.push(e), {wind:false, raids:false});
+  const g = new MooredFixture(e => events.push(e), {wind:false, raids:false});
   for (const x of [0, 0.4, 0.8]) place(g, x);
   assert.equal(g.score, 3);
   assert.ok(events.every(e => e.type !== 'blast'));
@@ -497,7 +503,7 @@ for (const [count, aimTime, spread] of [[12, 1.75, 0], [12, 3, 0.20], [36, 5, 0]
 {
   const events = [];
   let frame = 0;
-  const g = new YardPhysics(e => {
+  const g = new MooredFixture(e => {
     if (e.type === 'blast' || e.type === 'over') events.push({...e, frame});
   }, {wind:false, raids:false});
   for (let i = 0; i < 7; i++) place(g, 0);
