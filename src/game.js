@@ -12,7 +12,32 @@
    let best=Number(get('points.best',0))||0,enabled=get('audio','1')!=='0';
    let paused=false,finished=false,timer=0,last=performance.now(),started=false,coo=4,drag=null,target=null,queued=false,axis=0;
    const moving=()=>!paused&&!finished&&sim.phase==='aim';
-   let pressedAt=0,pressedX=0;
+   let pressedAt=0,pressedX=0,slowUntil=0,hintUntil=0;
+   view.onWings=()=>audio.play('wings',.85);
+   view.onBirdHit=(pan,power)=>{
+     audio.play('birdHit',.68+.32*power,pan);
+     if(!view.reduced){
+       slowUntil=view.t+.24;
+       if(lastTouch&&navigator.userActivation?.hasBeenActive)navigator.vibrate?.([18,28,24]);
+     }
+   };
+   function wind(){
+     const drift=sim.windDrift,direction=drift>0?'右':'左';
+     const meter=$('wind'),strength=Math.abs(drift);
+     meter.classList.toggle('left',drift<0);
+     meter.classList.toggle('calm',!drift);
+     meter.classList.toggle('strong',strength>=.6);
+     meter.style.setProperty('--flutter',(1.2-strength*.84)+'s');
+     $('windValue').textContent=drift?strength.toFixed(2)+' m':'无风';
+     meter.setAttribute('aria-label',drift?'横风向'+direction+'，静止松爪预计偏移'+strength+'米':'无风');
+     if(sim.score===1)hint('风往'+direction+'吹，往'+(drift>0?'左':'右')+'留一点再松爪',4.2);
+   }
+   function hint(message,duration,warning=false){
+     $('intro').textContent=message;
+     $('hint').classList.toggle('warning',warning);
+     $('hint').classList.remove('gone');
+     hintUntil=view.t+duration;
+   }
    // Even a tap shorter than a display frame should move the winch a little.
    function drive(){
      drag=null;target=null;started=true;
@@ -52,17 +77,22 @@
    }
    function event(e){
      const pan=Math.max(-1,Math.min(1,(e.x||0)/view.limit));
-     const birds=view.event(e);
-     if(birds)audio.play('wings',.91);
+     view.event(e);
      audio.play(e.type==='land'?e.grade:e.type,e.power??.94,pan);
      if(!view.reduced&&navigator.vibrate&&lastTouch&&navigator.userActivation?.hasBeenActive){
-       const pattern=e.type==='drop'?10:e.type==='impact'&&e.power>.42?Math.round(e.power*26):e.type==='bump'?14:e.type==='blast'?[40,42,115]:0;
+       const pattern=e.type==='drop'?10:e.type==='impact'&&e.power>.42?Math.round(e.power*26):e.type==='bump'?14:e.type==='ram'?[14,25,35]:e.type==='blast'?[40,42,115]:0;
        if(pattern)navigator.vibrate(pattern);
      }
      switch(e.type){
+      case 'swoop':
+        if(moving())hint('鸽子从'+(e.dir>0?'左':'右')+'边冲过来了！',1.5,true);
+        break;
+      case 'ram':
+        if(sim.held)hint('稳住吊爪，等箱子停摆',1.45);
+        break;
       case 'drop':started=true;$('hint').classList.add('gone');stopInput();break;
       case 'land':grades[e.grade]++;if(sim.points>best){best=sim.points;save('points.best',best)}score();break;
-      case 'spawn':buttons();break;
+      case 'spawn':wind();buttons();break;
       case 'over':$('game').classList.add('lost');timer=1.55;stopInput();break;
      }
    }
@@ -90,6 +120,7 @@
    function restart(){
      paused=finished=false;timer=0;for(const key in grades)grades[key]=0;
      $('game').classList.remove('lost');sim.reset();view.reset();coo=4;
+     slowUntil=hintUntil=0;$('hint').classList.add('gone');wind();
      stopInput();dismiss();score();audio.play('reset',.7);view.render(sim,0);
    }
    function drop(){
@@ -116,10 +147,6 @@
    screen.onpointerdown=e=>{
      if(!moving()||e.button!==0||drag)return;
      const x=e.clientX,y=e.clientY;
-     if(view.seats.some(b=>Math.hypot(x-b.x,y-b.y+b.size*.5)<b.size*.79)){
-       if(view.birds.scare(.5))audio.play('wings',1);
-       audio.play('pigeon',.65,2*x/view.w-1);return;
-     }
      const [wx,wy]=view.pos(x,y),b=sim.held;
      const onBox=Math.abs(wx-b.x)<b.w*.64&&wy>b.y-1.8&&wy<b.y+b.h*.54;
      drag={id:e.pointerId,x,y,onBox,delta:onBox?sim.crane.x-wx:0,moved:false};
@@ -167,7 +194,9 @@
      if(paused||finished||document.hidden)return;
      const x=sim.crane.x;
      if(queued&&view.t-view.spawnAt>=.29)sim.drop();
-     sim.step(dt,{axis,target,limit:view.limit});
+     if(hintUntil&&view.t>=hintUntil){hintUntil=0;$('hint').classList.add('gone')}
+     const slow=Math.min(dt,Math.max(0,slowUntil-view.t));
+     sim.step(dt-.74*slow,{axis,target,limit:view.limit,viewWidth:view.w/view.s});
      const velocity=(sim.crane.x-x)/Math.max(.002,dt);
      audio.motion(velocity/3.8,dt);
      view.drive(velocity,dt);
@@ -178,7 +207,7 @@
      }
      if(sim.phase==='over'&&(timer-=dt)<=0){finished=true;modal(true)}
    }
-   setAudio();score();buttons();view.render(sim,0);$('boot').hidden=true;
+   setAudio();score();wind();buttons();view.render(sim,0);$('boot').hidden=true;
    requestAnimationFrame(loop);
  }
  start().catch(err=>{

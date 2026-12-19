@@ -153,8 +153,78 @@
     paint(c, '#ffd775', 'M72 -5L98 -7L99 -4L73 -2ZM80 -8L101 -12L101 -9L81 -5ZM106 -6L114 -5L113 -3L106 -3Z');
   }
 
-  function drawBird(c, bird) {
-    const { time, flight, pied } = bird;
+  // Draw in bird units. Feathers lose their speed and flutter, the chips keep
+  // tumbling under gravity. All motion comes from the same clock as the bird.
+  function scatter(c, age, power, face, withFries = true) {
+    if (age > 1.25) return;
+    const strength = .76 + .24 * power;
+    if (age < .19) {
+      c.save();
+      c.translate(0, -42);
+      const scale = strength * (.73 + .6 * ease(age / .12));
+      c.scale(scale, scale);
+      c.globalAlpha *= 1 - ease((age - .075) / .115);
+      const burst = 'M-125 12L-62 -13L-99 -78L-40 -52L-34 -112L6 -58L75 -108L55 -38L133 -46L76 2L114 40L21 30L1 63L-37 31L-97 53L-72 19Z';
+      paint(c, '#ffab25', burst, 8);
+      c.scale(.78, .8);
+      paint(c, '#fffac0', burst);
+      c.restore();
+    }
+    const drag = (1 - Math.exp(-4.5 * age)) / 4.5;
+    for (let i = 0; i < (withFries ? 11 : 8); i++) {
+      const chip = i >= 8, sign = i % 2 ? -1 : 1;
+      const life = chip ? .68 + (i - 8) * .08 : (.86 + .055 * i) * (withFries ? 1 : .67);
+      if (age >= life) continue;
+      const turn = i * 2.4 + age * (chip ? 16 : 7) * sign;
+      const dx = sign * (430 + (i * 229) % 880) * strength;
+      const dy = (600 + (i * 467) % 820) * strength;
+      c.save();
+      c.globalAlpha *= ease((life - age) / .24);
+      if (chip) {
+        c.translate(face * 84 + dx * .54 * age, -6 - dy * .78 * age + 1290 * age * age);
+        c.rotate(turn);
+        paint(c, '#f49733', 'M-23 -6L19 -6L23 -2L22 6L-21 6Z', 5);
+        paint(c, '#ffeb85', 'M-22 -6H18L22 0H-21Z');
+      } else {
+        c.translate(sign * 28 + dx * drag + 28 * age * sin(turn), -44 - dy * drag + 306 * (age - drag));
+        c.rotate(turn + .63 * sin(turn));
+        c.scale(1, .55 + .45 * Math.abs(cos(turn)));
+        paint(c, i % 3 ? '#ffffee' : '#c2deeb',
+          'M-29 5Q-8 -25 21 -3L11 -2L22 1L16 6L5 4L10 8Q-5 16 -29 5Z', 4);
+        paint(c, '#728ca0', 'M-22 4Q-1 -6 30 6L29 9Q3 0 -22 4Z');
+      }
+      c.restore();
+    }
+  }
+
+  function stars(c, age) {
+    const show = pulse(age, .26, .95, .12);
+    if (!show) return;
+    c.save();
+    c.globalAlpha *= show;
+    c.translate(19, -131);
+    c.rotate(-.12 + .12 * sin(19 * age));
+    c.beginPath();
+    c.ellipse(0, 0, 66, 18, 0, 0, pi * 2);
+    c.lineWidth = 4;
+    c.strokeStyle = '#ffe27b';
+    c.stroke();
+    for (let i = 0; i < 3; i++) {
+      const a = 12 * age + i * 2 * pi / 3;
+      const r = show * (1 + .15 * sin(a));
+      c.save();
+      c.translate(66 * cos(a), 18 * sin(a));
+      c.rotate(a * .75);
+      c.scale(r, r);
+      paint(c, '#ffdb37', 'M0 -23L7 -8L23 -7L11 5L14 21L0 13L-14 21L-11 5L-23 -7L-7 -8Z', 6);
+      paint(c, '#ffffc7', 'M0 -19L1 -2L-17 -6L-5 -6Z');
+      c.restore();
+    }
+    c.restore();
+  }
+
+  // Compute the ground pose once, before either collision checks or painting.
+  function groundPose(time) {
     const t = time % 13;
     const peck = pulse(t, 1.9, 2.48, .22) + pulse(t, 2.7, 3.19, .18)
       + pulse(t, 3.69, 4.18, .2) + pulse(t, 9.34, 10.04, .26);
@@ -166,6 +236,18 @@
     const right = 14 * (ease((t - 1.24) / .29) - ease((t - 8.19) / .29));
     const walk = (left + right) / 2;
     const liftL = sin(pi * left / 14), liftR = sin(pi * right / 14);
+    const stride = liftL + liftR;
+    const sway = 2 * sin(4 * time), breath = sin(4.3 * time);
+    const hx = 24 + 6 * stride + sway + 4 * shake + (42 - walk) * peck - 19 * preen;
+    const hy = -81 + 46 * peck + (7 + 3 * sin(t * 26)) * preen;
+    const bob = 5 * peck - 2.5 * stride + breath;
+    return { t, peck, preen, shake, stretch, left, right, walk, liftL, liftR, sway, breath, hx, hy, bob };
+  }
+
+  function drawBird(c, bird, face = 1) {
+    const { time, flight, pied, pose } = bird;
+    const { t, stretch, walk } = pose;
+    const strike = flight?.strike;
     let air = 0, x = walk, y = 0, yaw = 1, pitch = 0, squat = 0, bank = 0, turn = 1;
     let spread = stretch, beat = t * 21;
     if (flight) {
@@ -176,15 +258,45 @@
       spread = Math.max(stretch, pulse(flight.age, .03, flight.duration + .32, .21));
       squat = 6 * (pulse(flight.age, 0, .115, .05) + pulse(land, -.03, .21, .08));
       beat = 1.7 + flight.age * 30;
-      x = walk * (1 - ease(flight.age / .24)) + flight.range * sin(2 * pi * u);
+      // A bird knocked away from its original heading only needs a half turn to land.
+      const phase = (strike && face < 0 ? 1 : 2) * pi * u;
+      x = walk * (1 - ease(flight.age / .24)) + flight.range * sin(phase);
       y = -flight.height * arc + air * 2.3 * sin(beat - .45);
-      turn = cos(2 * pi * u);
+      turn = cos(phase);
       bank = ease((.56 - Math.abs(turn)) / .32);
       yaw = Math.sign(turn || 1) * (.44 + .56 * ease(Math.abs(turn) * 2));
       pitch = air * (-.46 + .76 * u - .62 * ease((u - .84) / .16) + .045 * cos(beat));
     }
-    fries(c);
-    if (y > -90) oval(c, 'rgba(8,19,32,.55)', x, 1, 36 * clamp(1 + y / 90), 4);
+    if (strike) {
+      const { age } = flight, { power } = strike;
+      scatter(c, age, power, face);
+      if (age < 1.14) {
+        // Squash at the toes, roll around the breast, flap out of the dip.
+        // Rejoin the normal flight arc once clear of the impact and spray.
+        const squash = 1 - ease((age - .062) / .062);
+        const roll = ease((age - .085) / .36);
+        const flap = ease((age - .43) / .21);
+        const join = ease((age - .68) / .46);
+        const bounce = 1 - (1 - clamp((age - .078) / .25)) ** 2;
+        const slide = 1 - (1 - clamp((age - .078) / .53)) ** 2;
+        const dip = ease((age - .328) / .235);
+        const escape = Math.max(0, age - .54) * flap;
+        x = x * join + ((145 + 58 * power) * slide + 425 * escape) * (1 - join);
+        y = y * join + (-(176 + 82 * power) * bounce + (76 + 32 * power) * dip - 642 * escape) * (1 - join);
+        air = flap;
+        bank *= join;
+        yaw = yaw * join + (1 - join) * (age < .086 ? face : 1);
+        pitch = pitch * join - 2 * pi * roll + (.32 * sin(32 * age) * roll * (1 - flap) - .58 * flap) * (1 - join);
+        spread = .56 * ease((age - .10) / .16) + .44 * flap;
+        const scale = 1 + .41 * pulse(age, .055, 1.04, .16);
+        c.translate(x, y);
+        c.scale(scale, scale);
+        stars(c, age);
+        c.scale(1 + .46 * squash, 1 - .54 * squash);
+        x = y = 0;
+      }
+    } else fries(c);
+    if (y > -90 && (!strike || flight.age > 1.14)) oval(c, 'rgba(8,19,32,.55)', x, 1, 36 * clamp(1 + y / 90), 4);
     c.translate(x, y);
     if (bank === 1) {
       c.translate(0, -45);
@@ -195,14 +307,18 @@
     c.translate(0, -45);
     c.rotate(pitch);
     c.translate(0, 45);
+    profile(c, bird, beat, spread, air, bank, squat);
+  }
+
+  function profile(c, bird, beat, spread, air, bank, squat, charging = false) {
+    const { time, flight, pied, pose } = bird;
+    const { t, peck, preen, shake, left, right, walk, liftL, liftR } = pose;
     const down = peck * (1 - air), groom = preen * (1 - air);
-    const stride = (liftL + liftR) * (1 - air);
-    const hx = 24 + 6 * stride + 2 * sin(4 * time) + 4 * shake * (1 - air)
-      + (42 - walk) * down - 19 * groom + 19 * air - 20 * bank;
-    const hy = -81 + 46 * down + (7 + 3 * sin(t * 26)) * groom + 28 * air - 8 * bank;
+    const hx = pose.hx * (1 - air) + (43 + pose.sway) * air - 20 * bank;
+    const hy = pose.hy * (1 - air) - 53 * air - 8 * bank;
     foot(c, 9, right - walk, 6 * liftR, air, false);
     foot(c, -9, left - walk, 6 * liftL, air, true);
-    c.translate(0, squat + 5 * down - 2.5 * stride + sin(4.3 * time));
+    c.translate(0, squat + pose.bob * (1 - air) + pose.breath * air);
     if (spread > .02) openWing(c, pied, beat, spread, true);
     c.save();
     c.translate(-23, -38);
@@ -220,14 +336,72 @@
     c.save();
     c.translate(hx, hy);
     c.rotate(.62 * down + 2.36 * groom - .12 * air + .12 * shake + .06 * sin(time * 5));
-    head(c, pied, time % 3.41 > 3.31 || groom > .7, !flight && ((t > 2.28 && t < 2.63) || (t > 3.98 && t < 4.39)));
+    head(c, pied, (flight?.strike && flight.age < .31) || time % 3.41 > 3.31 || groom > .7,
+      !flight && ((t > 2.28 && t < 2.63) || (t > 3.98 && t < 4.39)));
+    if (charging) paint(c, ink, 'M-8 -14Q3 -10 15 -8L13 -3Q-3 -5 -8 -14Z');
     c.restore();
     if (spread > .02) openWing(c, pied, beat, spread, false);
+  }
+
+  // This pigeon is driven by the simulation. Its chest, not its feet, is the origin.
+  const raiderBody = { time: 0, pose: groundPose(0), pied: true };
+
+  function warning(c, age, scale, reduced) {
+    c.save();
+    const size = Math.max(.78, Math.min(1.44, 43 / scale)) * (reduced ? 1 : 1 + .09 * sin(age * 17));
+    c.translate(69 + 46 * size, -58 - 22 * size);
+    c.scale(size, size);
+    paint(c, '#ffbc23', 'M-7 -34Q0 -45 7 -34L37 18Q42 29 29 29H-29Q-42 29 -37 18Z', 8);
+    paint(c, '#fff6b1', 'M-33 18L-5 -31Q0 -39 5 -31L14 -15L1 -27Z');
+    paint(c, ink, 'M-5 -16H5L4 7H-4Z');
+    oval(c, ink, 0, 17, 5.6);
+    c.translate(reduced ? 0 : 6 * sin(age * 17), 0);
+    paint(c, '#ffdc54', 'M44 -13H56L72 5L56 23H44L58 5Z', 6);
+    c.restore();
+  }
+
+  function takeOff(power) {
+    return { age: 0, arrival: .75 * Math.random(), duration: 2.65 + 1.05 * Math.random() + .65 * clamp(power),
+      range: 280 + 200 * Math.random(), height: 320 + 135 * Math.random() + 225 * clamp(power) };
   }
 
   globalThis.DockPigeons = class DockPigeons {
     constructor() { this.reset(); }
     reset() { this.birds = []; }
+
+    canHit(index) {
+      return Number.isInteger(index) && !!this.birds[index] && !this.birds[index].flight;
+    }
+
+    hurtboxes(index) {
+      if (!this.canHit(index)) return [];
+      const { spot, pose: { walk, bob, hx, hy } } = this.birds[index];
+      const scale = spot.size / 100;
+      const dx = (spot.face < 0 ? -1 : 1) * scale;
+      return [
+        { x: spot.x + (walk - 4) * dx, y: spot.y + (bob - 39) * scale, r: 35 * scale },
+        { x: spot.x + (walk + hx) * dx, y: spot.y + (bob + hy) * scale, r: 21 * scale }
+      ];
+    }
+
+    hit(index, side, power = 1) {
+      if (!this.canHit(index)) return false;
+      const b = this.birds[index], from = b.spot;
+      power = clamp(power);
+      b.time = 0;
+      b.pose = groundPose(b.time);
+      b.flight = { age: 0, arrival: .5, duration: 2.85, range: 365 + 70 * power, height: 632 + 100 * power,
+        strike: { side: side < 0 ? -1 : 1, power } };
+      for (const other of this.birds) {
+        if (other.flight) continue;
+        const {x, y, size} = other.spot;
+        const unit = Math.max(from.size, size);
+        if (Math.abs(x - from.x) < 3.5 * unit && Math.hypot(x - from.x, y - from.y) < 5.6 * unit) {
+          other.flight = takeOff(power);
+        }
+      }
+      return true;
+    }
 
     scare(power) {
       const ready = this.birds.filter(b => !b.flight);
@@ -236,34 +410,105 @@
       let count = 0;
       ready.forEach((b, i) => {
         if (i !== first && Math.random() >= power) return;
-        b.flight = { age: 0, arrival: .75 * Math.random(), duration: 2.65 + 1.05 * Math.random() + .65 * clamp(power),
-          range: 280 + 200 * Math.random(), height: 320 + 135 * Math.random() + 225 * clamp(power) };
+        b.flight = takeOff(power);
         count++;
       });
       return count;
     }
 
-    draw(c, dt, spots) {
+    draw(c, dt, spots, afterPose) {
       this.birds.length = spots.length;
-      c.save();
-      c.lineJoin = c.lineCap = 'round';
-      spots.forEach(({x, y, size, face}, i) => {
+      spots.forEach((spot, i) => {
         const b = this.birds[i] || (this.birds[i] = {
           time: (i * 3.17 + Math.random() * .72), rate: .9 + Math.random() * .2,
           flight: null, pied: i % 3 === 1
         });
+        b.spot = spot;
         if (b.flight) {
           b.flight.age += dt;
           if (b.flight.age > .25) b.time = b.flight.arrival;
           if (b.flight.age >= b.flight.duration + .33) b.flight = null;
         }
         if (!b.flight) b.time += dt * b.rate;
+        b.pose = groundPose(b.time);
+      });
+      // Register impacts before drawing so the first hit frame has no standing double.
+      if (dt > 0) afterPose?.();
+      c.save();
+      c.lineJoin = c.lineCap = 'round';
+      spots.forEach(({x, y, size, face}, i) => {
+        const b = this.birds[i];
+        if (b.flight?.strike) return;
         c.save();
         c.translate(x, y);
         c.scale((face < 0 ? -1 : 1) * size / 100, size / 100);
         drawBird(c, b);
         c.restore();
       });
+      c.restore();
+    }
+
+    // Foreground pass in screen coordinates, after cargo and spray. Read-only.
+    drawFront(c, spots) {
+      spots.forEach(({x, y, size, face}, i) => {
+        const b = this.birds[i], strike = b?.flight?.strike;
+        if (!strike) return;
+        c.save();
+        c.lineJoin = c.lineCap = 'round';
+        c.translate(x, y);
+        c.scale(strike.side * size / 100, size / 100);
+        drawBird(c, b, (face < 0 ? -1 : 1) * strike.side);
+        c.restore();
+      });
+    }
+
+    drawRaider(c, raider, scale, reduced) {
+      if (!raider) return;
+      const { phase, age, x, y, dir, hitX = x, hitY = y } = raider;
+      const warn = phase === 'warn', dive = phase === 'dive', hit = phase === 'bounce';
+      const unit = .85 / 100;
+      c.save();
+      c.lineJoin = c.lineCap = 'round';
+      if (hit) {
+        c.save();
+        c.translate(hitX, hitY);
+        c.scale(dir * unit, unit);
+        c.translate(0, 42);
+        scatter(c, age, .55, 1, false);
+        c.restore();
+      }
+      c.translate(x, y);
+      c.scale(dir * unit, unit);
+      if (warn) warning(c, age, scale, reduced);
+      const beat = 1.55 + age * (reduced ? 20 : warn ? 34 : 28);
+      let pitch = warn ? -.29 : dive ? -.33 - .17 * sin(pi * clamp(age / .32)) + .33 * ease((age - .18) / .14) : -.38;
+      let spread = dive ? .82 + .18 * cos(beat) : 1;
+      if (dive) {
+        c.save();
+        c.rotate(pitch);
+        c.globalAlpha *= .92 * ease(age / .075);
+        paint(c, '#ffe072', 'M-185 -9L-69 -13L-62 -5ZM-163 24L-73 16L-63 22Z', 3);
+        paint(c, '#fff8d5', 'M-218 8L-80 1L-75 9Z');
+        c.restore();
+      }
+      if (hit) {
+        c.save();
+        c.translate(0, 42);
+        stars(c, age + .17);
+        c.restore();
+        const turn = ease((age - .31) / .15);
+        if (turn > .25 && turn < .75) {
+          frontView(c, true, beat, 2 - 4 * turn);
+          c.restore();
+          return;
+        }
+        c.scale(1 - 2 * turn, 1);
+        pitch = reduced ? -.37 : -.37 - 2 * pi * ease(age / .32);
+        spread = .34 + .66 * ease((age - .15) / .21);
+      }
+      c.rotate(pitch);
+      c.translate(0, 42);
+      profile(c, raiderBody, beat, spread, warn ? .61 : 1, 0, 0, warn || dive);
       c.restore();
     }
   };

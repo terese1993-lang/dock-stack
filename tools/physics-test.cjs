@@ -24,6 +24,7 @@ function place(g, target, aimTime = 3.75) {
   const g = new YardPhysics(e => events.push({...e, t: frame * dt}));
   assert.equal(g.boxes.length, 0);
   assert.equal(g.level, 1);
+  assert.equal(g.windDrift, 0);
   near(g.held.w, 2.12);
   near(g.held.h, 1.5);
   near(g.held.y, -5.65);
@@ -49,12 +50,13 @@ function place(g, target, aimTime = 3.75) {
   near(g.held.y, g.top - 5.65);
   near(g.held.x, -1.36);
   assert.equal(g.held.kind, preview);
+  assert.ok(Math.abs(g.windDrift) >= 0.25 && Math.abs(g.windDrift) <= 0.42);
   console.log('First impact, score, reload (s)', [impact, land, spawn].map(e => e.t.toFixed(3)));
 }
 
 // A landing is credited once, based on the box underneath it.
 for (const [x,grade,gain] of [[0,'perfect',100],[.32,'steady',60],[.81,'tilted',20]]){
-  const events=[],g=new YardPhysics(e=>events.push(e));
+  const events=[],g=new YardPhysics(e=>events.push(e), {wind:false, raids:false});
   place(g,0);place(g,x);
   const lands=events.filter(e=>e.type==='land');
   assert.equal(lands.length,2);assert.equal(lands[1].grade,grade);
@@ -96,6 +98,205 @@ console.log('Landing grades, single bump and reset: PASS');
     [error, peak, initial.vx, initial.omega].map(x => x.toFixed(6)));
 }
 
+// The forecast is signed, stays fixed during aiming and predicts a still drop.
+// Count wind applications on the actual Planck body through impact and bounce.
+{
+  const directions = new Set();
+  for (const seed of [1, 42]) {
+    let impactX;
+    const g = new YardPhysics(e => {
+      if (e.type === 'impact' && e.id === 2) impactX ??= g.boxes[1].x;
+    }, {seed});
+    place(g, 0, 0);
+    const drift = g.windDrift;
+    directions.add(Math.sign(drift));
+    run(g, 15, {target: 0});
+    assert.equal(g.windDrift, drift);
+    near(g.held.x, 0, 0.001);
+    near(g.held.vx, 0, 0.001);
+    const base = {...g.boxes[0]};
+    const cargo = g._load.body;
+    const apply = cargo.applyForceToCenter.bind(cargo);
+    let pushes = 0;
+    cargo.applyForceToCenter = (force, wake) => {
+      assert.equal(force.y, 0);
+      pushes++;
+      apply(force, wake);
+    };
+    assert.ok(g.drop());
+    run(g, 0.5);
+    assert.equal(pushes, 60);
+    assert.equal(g.windDrift, drift);
+    assert.ok(g.boxes[1].x / drift > 0.1 && g.boxes[1].x / drift < 0.9);
+    near(g.boxes[0].x, base.x);
+    near(g.boxes[0].y, base.y);
+    for (let i = 0; i < 120 && impactX === undefined; i++) g.step(dt);
+    near(impactX, drift, 0.015);
+    const atContact = pushes;
+    run(g, 0.5);
+    assert.equal(pushes, atContact);
+    g.reset();
+    assert.equal(g.windDrift, 0);
+    place(g, 0, 0);
+    assert.equal(g.windDrift, drift);
+  }
+  assert.equal(directions.size, 2);
+}
+
+// The same wind must add the same displacement to two different moving releases.
+// Neither the release velocity nor a target beneath the load can steer it.
+{
+  const shifts = [];
+  for (const axis of [-1, 1]) {
+    const xs = [];
+    for (const wind of [false, true]) {
+      const g = new YardPhysics(undefined, {seed: 42, wind});
+      place(g, 0, 0);
+      run(g, 0.3, {axis});
+      const initial = {...g.held};
+      assert.ok(axis * initial.vx > 1);
+      assert.ok(g.drop());
+      assert.deepEqual(g.boxes[1], initial);
+      run(g, 0.5);
+      if (!wind) near(g.boxes[1].x, initial.x + initial.vx * 0.5);
+      xs.push(g.boxes[1].x);
+    }
+    shifts.push(xs[1] - xs[0]);
+  }
+  assert.ok(Math.abs(shifts[0]) > 0.1);
+  near(shifts[0], shifts[1]);
+}
+
+// Use the controller to counter the forecast through every difficulty band.
+{
+  const ranges = [[0.25, 0.42], [0.40, 0.60], [0.53, 0.78], [0.65, 0.95]];
+  function climbInWind(hz) {
+    const attacks = [];
+    const g = new YardPhysics(e => {
+      if (e.type === 'swoop' || e.type === 'ram') attacks.push([e.id, e.dir, e.type]);
+    }, {seed: 42});
+    const winds = [];
+    for (let i = 0; i < 18; i++) {
+      const drift = g.windDrift;
+      if (i) {
+        const [low, high] = ranges[g.level - 1];
+        assert.ok(Math.abs(drift) >= low && Math.abs(drift) <= high);
+        assert.notEqual(Math.abs(drift), Math.abs(winds[i - 1]));
+        if (i % 2 === 0) assert.ok(drift * winds[i - 1] < 0);
+      }
+      winds.push(drift);
+      for (let t = 0; t < 4 * hz; t++) g.step(1 / hz, {target: -drift});
+      assert.equal(g.windDrift, drift);
+      assert.ok(g.drop());
+      for (let t = 0; t < 5 * hz; t++) g.step(1 / hz);
+      assert.equal(g.phase, 'aim');
+      assert.equal(g.points, (i + 1) * 100);
+    }
+    const raids = [[9, 1], [12, -1], [14, 1], [16, -1], [18, 1]];
+    assert.deepEqual(attacks, raids.flatMap(([id, dir]) => [[id, dir, 'swoop'], [id, dir, 'ram']]));
+    return [winds, g.boxes, g.points];
+  }
+  const reference = climbInWind(30);
+  assert.deepEqual(climbInWind(144), reference);
+  const centred = [];
+  for (const seed of [1, 42, 123456]) {
+    const g = new YardPhysics(undefined, {seed});
+    for (let i = 0; i < 12 && g.phase === 'aim'; i++) place(g, 0, 4);
+    assert.equal(g.phase, 'over');
+    assert.ok(g.score >= 2 && g.points < g.score * 100);
+    centred.push(g.score);
+  }
+  console.log('Wind and raids: compensated points, centred-only counts', reference[2], centred);
+}
+
+function ninthLoad(raids = true) {
+  const events = [];
+  const g = new YardPhysics(e => events.push(e), {seed: 42, raids});
+  for (let i = 0; i < 8; i++) place(g, -g.windDrift, 4);
+  assert.equal(g.held.id, 9);
+  assert.equal(g.raider, null);
+  return {g, events};
+}
+
+// Compare the actual impact with the same wind and input without an attacker.
+// A late release exposes a falling crate. The eight lower crates stay untouched.
+for (const airborne of [false, true]) {
+  const {g, events} = ninthLoad();
+  const control = ninthLoad(false).g;
+  const input = {target: -g.windDrift, viewWidth: airborne ? 18 : 10};
+  const y = g.held.y;
+  for (let tick = 1; tick <= 270; tick++) {
+    g.step(dt, input);
+    control.step(dt, input);
+    if (tick < 42) assert.equal(g.raider, null);
+    if (tick === 42) {
+      assert.equal(g.raider.phase, 'warn');
+      near(g.raider.x, airborne ? -5.76 : -3);
+      near(g.raider.y, y + 2.4);
+    }
+    if (tick === 162) assert.equal(g.raider.phase, 'dive');
+    if (airborne && tick === 210) {
+      assert.ok(g.drop() && control.drop());
+    }
+    if (g.raider?.phase === 'bounce') break;
+  }
+  const hit = events.find(e => e.type === 'ram');
+  assert.ok(hit && hit.id === 9 && hit.dir === 1 && hit.power > 0);
+  assert.equal(g.raider.phase, 'bounce');
+  near(g.raider.x, g.raider.hitX);
+  near(g.raider.y, g.raider.hitY);
+  assert.ok(Math.hypot(hit.x - g.raider.x, hit.y - g.raider.y) <= 0.281);
+  const crate = g.held || g.boxes[8], other = control.held || control.boxes[8];
+  assert.equal(g.phase, airborne ? 'fall' : 'aim');
+  near(crate.x, other.x);
+  near(crate.y, other.y);
+  assert.ok(crate.vx - other.vx > 0.4);
+  assert.ok(Math.abs(crate.omega - other.omega) > 0.1);
+  const body = (g._load || g._pieces[8]).body;
+  const free = (control._load || control._pieces[8]).body;
+  near(body.getMass() * (body.getLinearVelocity().x - free.getLinearVelocity().x), 2);
+  near(body.getLinearVelocity().y, free.getLinearVelocity().y);
+  assert.deepEqual(g.boxes.slice(0, 8), control.boxes.slice(0, 8));
+  run(g, 0.9, input);
+  assert.equal(g.raider, null);
+  assert.equal(events.filter(e => e.type === 'ram').length, 1);
+  if (!airborne) {
+    place(g, input.target, 2);
+    assert.equal(g.points, 900);
+    assert.equal(g.raider, null);
+  }
+}
+
+// Release early with a little extra room for the moving load. The bird crosses
+// the original height regardless of the crate's position and leaves unopposed.
+{
+  const {g, events} = ninthLoad();
+  const y = g.held.y;
+  run(g, 1.3, {target: 0.7});
+  assert.ok(g.drop());
+  run(g, 0.7);
+  near(g.raider.x, 0);
+  near(g.raider.y, y + 0.45);
+  assert.ok(g.boxes[8].y > g.raider.y + 1);
+  let exited = false;
+  for (let t = 0; t < 1200 && g.phase === 'fall'; t++) {
+    g.step(dt);
+    if (g.raider?.phase === 'exit') exited = true;
+  }
+  assert.ok(exited);
+  assert.equal(g.raider, null);
+  assert.equal(events.filter(e => e.type === 'ram').length, 0);
+  assert.equal(g.points, 900);
+  const pending = ninthLoad().g;
+  run(pending, 0.5);
+  assert.equal(pending.raider.phase, 'warn');
+  pending.reset();
+  run(pending, 2);
+  assert.equal(pending.raider, null);
+  near(pending.held.x, 0);
+  console.log('Raid timing, impact, early release, untouched stack and reset: PASS');
+}
+
 // Same input durations at different display refresh rates.
 {
   function play(hz) {
@@ -113,7 +314,7 @@ console.log('Landing grades, single bump and reset: PASS');
 // Run through the four difficulty bands at fixed wall-clock inputs, not just a single drop.
 {
   function climb(hz) {
-    const g = new YardPhysics();
+    const g = new YardPhysics(undefined, {wind:false, raids:false});
     const peaks = [0, 0, 0, 0];
     for (let i = 0; i < 16; i++) {
       const level = Math.min(4, 1 + Math.floor(i / 4));
@@ -141,7 +342,7 @@ console.log('Landing grades, single bump and reset: PASS');
 
 // Repeatedly pass real controller input. No direct positioning or locked lower floors.
 for (const [count, aimTime, spread] of [[12, 1.75, 0], [12, 3, 0.20], [36, 5, 0]]) {
-  const g = new YardPhysics();
+  const g = new YardPhysics(undefined, {wind:false, raids:false});
   const types = new Map();
   for (let i = 0; i < count; i++) {
     const prev = g.top;
@@ -201,7 +402,7 @@ for (const [count, aimTime, spread] of [[12, 1.75, 0], [12, 3, 0.20], [36, 5, 0]
 // A leaning load must disturb boxes that have already been credited.
 {
   const events = [];
-  const g = new YardPhysics(e => events.push(e));
+  const g = new YardPhysics(e => events.push(e), {wind:false, raids:false});
   for (const x of [0, 0.4, 0.8]) place(g, x);
   assert.equal(g.score, 3);
   assert.ok(events.every(e => e.type !== 'blast'));
@@ -227,7 +428,7 @@ for (const [count, aimTime, spread] of [[12, 1.75, 0], [12, 3, 0.20], [36, 5, 0]
   let frame = 0;
   const g = new YardPhysics(e => {
     if (e.type === 'blast' || e.type === 'over') events.push({...e, frame});
-  });
+  }, {wind:false, raids:false});
   for (let i = 0; i < 7; i++) place(g, 0);
   run(g, 3.75, {target: 4.5});
   assert.ok(g.boxes.every(b => Math.hypot(b.vx, b.vy) < 0.01));

@@ -4,7 +4,7 @@
   const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, Number(n) || 0));
   const tau = Math.PI * 2;
   const cooldown = new Map([
-    ['blast', 0.18], ['wings', 0.25], ['pigeon', 0.55],
+    ['blast', 0.18], ['wings', 0.25], ['birdHit', 0.095], ['pigeon', 0.55],
     ['start', 0.17], ['brake', 0.155], ['bump', 0.19]
   ]);
 
@@ -166,6 +166,34 @@
             layer(at + 6, 129, 72, 0.028 * strength, 83, 8);
             scrape(at + 57, 1470, 78, 0.13 * strength, 11);
           }
+        }
+        break;
+      case 'swoop':
+        // Flapping from the approach side accelerates into the dive.
+        for (const at of [0, 206, 385, 532, 673]) {
+          scrape(at, 940, 148, .34, 20);
+          scrape(at + 8, 3350, 95, .14, 16);
+        }
+        layer(14, 535, 230, .093, -231, 23);
+        layer(162, 686, 258, .11, -268, 28);
+        layer(165, 1372, 210, .028, -536, 23);
+        break;
+      case 'ram':
+        latch(4, .73, .82);
+        layer(0, 145, 264, .26, 86, 2);
+        scrape(3, 635, 205, .46, 6);
+        // Fall through to the squawk over the rattle of the crate.
+      case 'birdHit':
+        // Soft thump, a startled double coo and a pair of wing beats.
+        scrape(0, 1950, 80, .5);
+        layer(0, 103, 126, .23, 225, 1);
+        layer(21, 610, 147, .19, -315, 11);
+        layer(23, 1220, 123, .055, -630, 10);
+        layer(108, 347, 286, .17, 390, 13);
+        layer(110, 694, 221, .052, 780, 13);
+        for (const at of [185, 307, 468]) {
+          scrape(at, 1120, 128, .42, 12);
+          scrape(at + 5, 3200, 77, .18, 7);
         }
         break;
       case 'pigeon':
@@ -382,7 +410,9 @@
 
     play(name, power = 1, pan = 0) {
       const p = clamp(power);
-      if (!this.active || !p || this.voices.size >= 12) return;
+      // Leave room for warning calls when many boxes are rattling at once.
+      const cue = name === 'swoop' || name === 'ram' || name === 'birdHit' || name === 'blast';
+      if (!this.active || !p || this.voices.size >= (cue ? 15 : 12)) return;
       const ctx = this.ctx;
       const impact = name === 'impact';
       const gap = cooldown.get(name) ?? 0.045;

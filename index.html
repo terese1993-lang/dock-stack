@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#102527">
-<meta name="description" content="在废港用吊爪堆叠炸弹箱。看准落点，稳住摆幅，小心落水引爆。"><title>码头叠叠乐 · DOCK STACK</title>
+<meta name="description" content="在废港用吊爪堆叠炸弹箱。观察风向，稳住摆幅，小心落水引爆。"><title>码头叠叠乐 · DOCK STACK</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='6' fill='%23ffb01b' stroke='%23102527' stroke-width='2'/%3E%3Cpath fill='%23102527' d='M21 3 6 18h9l-4 11 15-16h-9z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head><body>
@@ -32,7 +32,16 @@
    <button id="sound" class="tool" aria-label="关闭声音" title="声音 M"><svg><use href="#audio"/></svg></button>
    <button id="hold" class="tool" aria-label="暂停游戏" title="暂停 Esc"><svg><use href="#pause"/></svg></button>
  </nav>
- <aside id="cargo"><div><span>下一箱</span><i></i></div><canvas id="next" width="158" height="108" aria-label="下一个货箱"></canvas></aside>
+ <aside id="cargo"><div><span>下一箱</span><i></i></div><canvas id="next" width="158" height="108" aria-label="下一个货箱"></canvas>
+   <section id="wind" class="calm" aria-live="polite" aria-label="无风">
+     <svg viewBox="0 0 36 24" aria-hidden="true">
+       <path d="M3 22V3M1 22H6M3 9L10 3V15L3 9Z" stroke="#bedad1" stroke-width="1.6" fill="none"/>
+       <g class="sock"><path d="M9 2L33 6V13L9 16Z"/><path d="M14 3L19 3.7V14.7L14 15.4ZM24 4.5L29 5.4V13.5L24 14Z" fill="#ffefd3"/></g>
+       <path d="M11 19H28V16L35 20L28 24V21H11Z"/>
+     </svg>
+     <b id="windValue">无风</b>
+   </section>
+ </aside>
  <div class="controller" id="controls">
     <button id="goL" class="drive" aria-label="向左移动"><svg><use href="#left"/></svg><kbd>A</kbd></button>
     <button id="release" class="action" aria-label="松爪"><svg><use href="#drop"/></svg><span>松爪</span><kbd>空格</kbd></button>

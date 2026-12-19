@@ -43,6 +43,14 @@ button:disabled{cursor:default;filter:grayscale(.7) brightness(.72);translate:0 
 #cargo>div{font-size:.85em;gap:.46em;color:#e3f1dc;letter-spacing:.08em}
 #cargo i{height:.5em;flex:1;background:repeating-linear-gradient(-55deg,#b9eacc80 0 3px,transparent 3px 5px)}
 #next{display:block;width:89%;margin:.6em auto 0;filter:drop-shadow(0 3px 2px #0008)}
+#wind{display:flex;align-items:center;justify-content:center;gap:.36em;margin:.55em -.12em 0;padding:.52em 0 0;border-top:1px solid #81b2a375;color:var(--jade);white-space:nowrap;font:800 .95em/1.25 Arial,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+#wind svg{width:2.03em;height:1.4em;overflow:visible}
+#wind.left svg{transform:scaleX(-1)}
+#wind.calm{color:#acc6b8;letter-spacing:.12em}
+#wind.calm svg{display:none}
+#wind.strong{color:var(--gold)}
+.sock{transform-origin:9px 9px;animation:billow var(--flutter,1s) ease-in-out infinite alternate}
+@keyframes billow{from{transform:skewY(-7deg) scaleX(.96)}to{transform:skewY(6deg)}}
 .controller,.instruction{left:50%;translate:-50% 0;white-space:nowrap;transition:opacity .2s}
 .controller{bottom:var(--base);gap:clamp(10px,1.4vw,22px)}
 .controller button{height:var(--key);--cut:11px}
@@ -56,6 +64,7 @@ kbd{border:1px solid #abc3ac87;border-radius:4px;box-shadow:0 1.5px #b6cebd75;co
 #release:after{background:repeating-linear-gradient(-55deg,#6332003d 0 5px,transparent 5px 9px) bottom left / 1em 100% no-repeat,var(--face)}
 .action kbd{font-size:.62em;letter-spacing:.02em;line-height:1.1;background:#fff0ac38;color:#452b0e;border-color:#57380992;box-shadow:0 1.5px #7141008c}
 .instruction{bottom:calc(var(--base) + var(--key) + 1.06em);font-size:.94em;letter-spacing:.055em;padding:.52em 1.4em .57em;color:#f6f3dc;text-shadow:1px 2px 2px #071515;background:linear-gradient(90deg,transparent,#081918c7 13% 87%,transparent)}
+.instruction.warning{color:#ffda79;background:linear-gradient(90deg,transparent,#301a10e8 12% 88%,transparent)}
 .gone,.lost .controller,.lost .instruction{opacity:0;pointer-events:none}
 #boot,#veil{display:grid;place-content:center;justify-items:center;z-index:4}
 #boot{background:#0b2120;gap:30px}
@@ -103,11 +112,11 @@ h1{font-weight:900;font-size:2.4em;margin:.4em 0 .6em;letter-spacing:.06em;trans
  #wordmark{width:min(49vw,235px)}#tally{font-size:.82em;min-width:8em;margin:.7em 0 0 .3em}
  #score{font-size:2.7em}.record{font-size:1.04em}
  .tool{width:clamp(40px,10vw,55px)}#cargo{top:calc(var(--top) + clamp(40px,10vw,55px) + 1.5em);width:calc(clamp(40px,10vw,55px)*2 + .7em);padding:.6em}
- #next{width:82%}#cargo>div{font-size:.93em}.instruction{font-size:.96em}
+ #wind{font-size:min(.95em,3.1vw)}#next{width:82%}#cargo>div{font-size:.93em}.instruction{font-size:.96em}
 }
 @media(max-height:540px) and (orientation:landscape){
  :root{--edge:2.4vw;--top:2.5vh;--base:3vh;--unit:clamp(10px,3vh,14px);--key:clamp(36px,11vh,54px)}
- #wordmark{width:38vh}#tally{font-size:.8em}#menu .tool{width:10vh}#cargo{width:calc(20vh + .7em);top:calc(var(--top) + 10vh + 1.6em)}
+ #wind{font-size:min(.94em,3vh)}#wordmark{width:38vh}#tally{font-size:.8em}#menu .tool{width:10vh}#cargo{width:calc(20vh + .7em);top:calc(var(--top) + 10vh + 1.6em)}
  .controller .drive{width:18vh}#release{width:32vh}.plate{font-size:min(3.28vh,14px);padding:1.7em 2em}
  #hint{bottom:var(--base);left:var(--edge);translate:0;width:23vw;line-height:1.45;white-space:normal;padding:.5em;background:#071718b0}
 }
@@ -119,3 +128,12 @@ h1{font-weight:900;font-size:2.4em;margin:.4em 0 .6em;letter-spacing:.06em;trans
 @media(max-height:540px) and (orientation:landscape){#hint{width:auto;max-width:25vw;line-height:1.44;text-wrap:balance}}
 #hud,#cargo{transition:opacity .115s ease}
 .clearance{opacity:.16}
+/* In portrait the hanging crate can overlap the preview on a high tower.
+   Keep the current breeze above that preview and outside the play area. */
+@media(max-aspect-ratio:9/10){
+ #cargo{display:flex;flex-direction:column}
+ #wind{order:-1;margin:0 -.12em .55em;padding:0 0 .48em;border-top:0;border-bottom:1px solid #81b2a375}
+ #cargo.clearance{opacity:1}
+ #cargo.clearance>div,#cargo.clearance #next,#cargo.clearance:before,#cargo.clearance:after{opacity:.15}
+ #cargo.clearance #wind{background:#081c1ee6;border:0;box-shadow:0 0 0 .36em #081c1ee6;padding:0 0 .48em}
+}

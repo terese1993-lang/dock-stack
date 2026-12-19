@@ -50,6 +50,7 @@
   reset(){
     this.t=this.ascend=this.x=this.shock=this.sunken=0;this.release=this.flash=this.blast=null;
     this.power=this.velocity=this.spin=0;this.bumpAt=this.brakeAt=this.hitAt=-2;
+    this.falls=new WeakMap();this.scarePower=this.wind=this.dust=0;this.hit=null;
     this.birds.reset();this.fx.reset();this.kind=-1;this.spawnAt=-2;this.zoom=1;
   }
   resize(){
@@ -62,7 +63,7 @@
     });
     this.s0=min(w/9.27,h*(this.portrait?.070:h<540?.079:.084));
     this.base=h*(h<540?.73:this.portrait?.736:.738);
-    this.limit=clamp(w*.5/this.s0-1.53,3.04,4.65);
+    this.falls=new WeakMap();
     this.c.imageSmoothingQuality='medium';
     this.bg=canvas(this.cv.width,this.cv.height);
     const c=this.bg.getContext('2d'),img=this.portrait?art.mobile:art.harbor;
@@ -102,14 +103,54 @@
     const t=this.t;
     switch(e.type){
       case 'drop':this.release={...e,t};this.shock=.056;break;
+      case 'ram':this.shock=max(this.shock,.10*e.power);break;
       case 'bump':this.bumpAt=t;this.shock=max(this.shock,e.power*.087);break;
       case 'spawn':this.release=null;this.spawnAt=t;break;
       case 'impact':this.fx.emit(e);this.shock=max(this.shock,e.power*.145);this.hitAt=t;this.hit=e;break;
       case 'land':this.flash={...e,t};break;
       case 'blast':this.shock=.21;this.sunken=e.id;this.blast={...e,y:1.5,t};this.fx.emit(this.blast);break;
     }
-    if(e.type==='blast'||(e.type==='impact'&&e.power>.66))return this.birds.scare(e.type==='blast'?1:e.power*.44);
-    return 0;
+    // Defer the flock response until contact with the falling cargo has been tested.
+    if(e.type==='blast')this.scarePower=1;
+    else if(e.type==='land'&&abs(e.x)>1.75&&this.dockY<this.h)this.scarePower=.36;
+  }
+  checkBirds(sim){
+    // Birds live on the painted piers. Sweep the actual rotated load across
+    // their animated silhouettes in CSS pixels. Never steer the rigid body.
+    const {s,w,h,birds,seats}=this;
+    if(this.blast&&!this.scarePower)return;
+    for(const box of sim.boxes){
+      if(box.vy<=.12){this.falls.delete(box);continue}
+      const sinking=box.id===this.sunken;
+      const end={x:sinking?this.blast.x:box.x,y:sinking?1.5:box.y,a:box.a};
+      const start=this.falls.get(box)||end;
+      this.falls.set(box,end);
+      const hw=box.w*s*.5,hh=box.h*s*.5;
+      const dx=(end.x-start.x)*s,dy=(end.y-start.y)*s,da=end.a-start.a;
+      const x=w*.5+(start.x-this.x)*s,y=this.base+(start.y+this.ascend)*s;
+      const radius=Math.hypot(hw,hh);
+      for(const [i,spot] of seats.entries()){
+        if(spot.y-spot.size>h||!birds.canHit(i)||spot.y-spot.size>y+dy+radius||
+           abs(spot.x-x)>radius+abs(dx)+spot.size)continue;
+        const parts=birds.hurtboxes(i);
+        const steps=clamp(Math.ceil((Math.hypot(dx,dy)+radius*abs(da))/(spot.size*.24)),1,24);
+        for(let j=0;j<=steps;j++){
+          const f=j/steps,a=start.a+f*da,u=cos(a),v=sin(a);
+          if(!parts.some(part=>{
+            const px=part.x-x-f*dx,py=part.y-y-f*dy;
+            return max(0,abs(px*u+py*v)-hw)**2+max(0,abs(py*u-px*v)-hh)**2<=part.r**2;
+          }))continue;
+          const power=clamp(Math.hypot(box.vx,box.vy)/11,.35,1);
+          if(birds.hit(i,spot.x<w*.5?1:-1,power)){
+            this.shock=max(this.shock,.063*power);
+            this.onBirdHit?.(2*spot.x/w-1,power);
+          }
+          break;
+        }
+      }
+    }
+    if(this.scarePower&&birds.scare(this.scarePower))this.onWings?.();
+    this.scarePower=0;
   }
   pos(x,y){return [(x-this.ox)/this.s,(y-this.oy)/this.s]}
   drive(v,dt){
@@ -131,29 +172,33 @@
     const chase=1-exp(-dt*9);
     const tower=max(0,-sim.top),extra=max(0,tower-4.85);
     const fit=(this.base-h*(this.portrait?.215:.016))/(min(4.85,tower)+(this.portrait?7.8:8.6));
-    let tx=0,track=extra,wide=1;
+    let tx=0,track=extra;
     const focus=this.blast||sim.boxes.reduce((out,b)=>{
       if(b.vy>1.45&&(b.y>sim.top+.1||abs(b.x)>2.65&&b.y>sim.top-2.5)&&(!out||b.y>out.y))return b;
       return out
     },null);
     if(focus){
-      const k=this.blast?1:ease((focus.y-sim.top+2.5)/2.7);
       // Lead a fast fall by the camera's response time. Stop at the water, never above it.
       track=min(extra,max(0,-focus.y-2.2-(focus.vy||0)*.14));
-      tx=(focus.x-clamp(focus.x,-w*.175/s0,w*.175/s0))*k;wide=1-.055*k;
+      // Only pan for a load that would otherwise leave the viewport.
+      const edge=w*.5/(s0*this.zoom)-.55;
+      tx=focus.x-clamp(focus.x,-edge,edge);
     }
     this.x+=(tx-this.x)*(1-exp(-dt*11));
     this.ascend+=(track-this.ascend)*(focus?1-exp(-dt*15):chase);
     if(focus)this.ascend=min(this.ascend,max(0,-focus.y+.5));
-    this.zoom+=(wide*min(1,fit/s0)-this.zoom)*chase;
+    this.zoom+=(min(1,fit/s0)-this.zoom)*chase;
     this.shock*=exp(-dt*10);
     const s=this.s=s0*this.zoom,amp=this.reduced?0:this.shock*s;
+    this.limit=max(3.2,w*.5/s-(sim.held?.w??2.12)*.5-.19);
+    this.wind+=((sim.windDrift||0)-this.wind)*(1-exp(-dt*4.8));
+    this.dust+=dt*(.24+this.wind*3);
     const rise=this.ascend;
     const ox=this.ox=w*.5-this.x*s+sin(t*92)*amp,oy=this.oy=this.base+rise*s+cos(t*115)*amp;
     c.setTransform(1,0,0,1,0,0);c.drawImage(this.bg,0,0);c.setTransform(d,0,0,d,0,0);
     this.industry();
     this.harbor.draw(c,w,h,this.clock,this.portrait,this.reduced);
-    this.district(dt,clamp(rise*s0*.31,0,.54*h));
+    this.district(dt,clamp(rise*s0*.31,0,.54*h),sim);
     c.save();c.translate(ox,oy);c.scale(s,s);
     if(oy<h+s*.1)this.platform(c);
     for(const box of sim.boxes){
@@ -161,6 +206,7 @@
       this.box(c,box);
     }
     this.grab(c,sim);
+    if(sim.raider)this.birds.drawRaider(c,sim.raider,s,this.reduced);
     if(this.hit&&t-this.hitAt<.28&&this.hit.power>.32){
       const k=(t-this.hitAt)/.28,hit=this.hit;
       for(const j of [-1,1]){
@@ -170,11 +216,12 @@
     if(oy<h)this.water(c,sim);
     this.fx.draw(c,dt);
     c.restore();
+    this.birds.drawFront(c,this.seats);
     // A compact screen can put the hanging load near a readout. Clear its silhouette.
     for(const [el,bounds] of this.hud){
       if(!bounds)continue;
       const b=sim.held;
-      el.classList.toggle('clearance',!!(b&&sim.phase==='aim'&&oy+(b.y-b.h/2-1.1)*s<bounds.bottom+3
+      el.classList.toggle('clearance',!!(b&&sim.phase==='aim'&&oy+(b.y-b.h/2-1.32)*s<bounds.bottom+3
         &&ox+(b.x+b.w/2+.25)*s>bounds.left&&ox+(b.x-b.w/2-.25)*s<bounds.right));
     }
     if(this.flash&&!this.blast){
@@ -246,7 +293,7 @@
     for(const [x,y,m] of (portrait?[[.695,.755,.93],[.24,.854,.52]]:[[.679,.45,1],[.304,.675,.72],[.203,.56,.46]])){
       for(let j=0;j<14;j++){
         const q=(t*.138+j/14)%1;
-        const u=px(x)+m*scale*(147*q+10*sin(12*q+t)),v=py(y)-scale*m*155*q;
+        const u=px(x)+m*scale*((30+175*this.wind)*q+10*sin(12*q+t)),v=py(y)-scale*m*155*q;
         spot(c,u,v,(16+56*q)*scale*m,'147,171,150',.17*sin(PI*q));
       }
     }
@@ -272,7 +319,7 @@
     line(c,-23,35,-6,51,17,'#5c4328');line(c,-6,51,20,42+chop*9,11,'#cf8140');
     c.restore();
   }
-  district(dt,rise){
+  district(dt,rise,sim){
     const {c,w,h,t,portrait}=this;
     const unit=min(w,h),u=unit/800;
     // Small, irregular strands of reflected light on the estuary.
@@ -283,14 +330,13 @@
     }
     for(let i=0;i<(portrait?25:52);i++){
       const f=i%5/5,cycle=31+f*17;
-      const x=w*((i*.343+t/cycle)%1),y=h*(.78-(i*.731+t/(cycle*1.7))%.78)+sin(t*(.5+f)+i)*13;
+      const x=w*(((i*.343+this.dust/cycle)%1+1)%1),y=h*(.78-(i*.731+t/(cycle*1.7))%.78)+sin(t*(.5+f)+i)*13;
       c.globalAlpha=(.15+.18*(1+sin(i+t*1.52)));c.fillStyle=i%3?'#d7eed7':'#ffcb73';
       c.fillRect(x,y,u*(1.3+1.8*f),u*(1.2+f));
     }
     c.globalAlpha=1;
-    const edge=portrait?min(.245*w,abs(this.x*this.s)*.9):0;
-    const shopW=portrait?min(.368*w,.265*h):min(.355*w,.59*h),sx=-shopW*(portrait?.155:.115)-edge,sy=(portrait?.822:.817)*h+rise;
-    const dockW=portrait?w*.297:min(w*.29,h*.53),dx=w-dockW*(portrait?.93:.98)+edge,dy=.838*h+rise;
+    const shopW=portrait?min(.368*w,.265*h):min(.355*w,.59*h),sx=-shopW*(portrait?.155:.115),sy=min((portrait?.822:.817)*h,this.base+1.82*this.s)+rise;
+    const dockW=portrait?w*.297:min(w*.29,h*.53),dx=w-dockW*(portrait?.93:.98),dy=min(.838*h,this.base+1.63*this.s)+rise;
     this.dockY=sy;
     const a=shopW/1199,b=dockW/1199;
     if(sy<h+shopW){
@@ -319,13 +365,13 @@
       {x:sx+757*a,y:sy-423*a,size:z*.88,face:-1},
       {x:dx+216*b,y:dy,size:z,face:1}
     ]:[
-      {x:sx+802*a,y:sy-423*a,size:z*.88,face:-1},
+      {x:sx+734*a,y:sy-423*a,size:z*.88,face:-1},
       {x:sx+1026*a,y:sy+1,size:z*.94,face:-1},
       {x:dx+123*b,y:dy,size:z,face:1},
-      {x:dx+398*b,y:dy+3,size:z*.84,face:-1}
+      {x:dx+753*b,y:dy-99*b,size:z*.84,face:-1}
     ];
     this.seats=seats;
-    this.birds.draw(c,dt,seats);
+    this.birds.draw(c,dt,seats,()=>this.checkBirds(sim));
   }
   water(c,sim){
     const {s,t,ox,oy,h,w,bg,d}=this;

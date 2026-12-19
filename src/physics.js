@@ -4,18 +4,20 @@
   const P = root.planck;
   if (!P) throw new Error('Load planck.min.js before physics.js');
   const V = P.Vec2;
-  const DT = 1 / 120;
+  const DT = 1 / 120, GRAVITY = 9.81;
   const CABLE = 1.45, GRIP = 1.5, HEIGHT = 5.65;
   const RELOAD = 0.4;
+  const WIND_DECAY = 3;
+  const BIRD_RADIUS = 0.28, RAM_IMPULSE = 2;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const sizes = [[2.12, 1.5], [2.36, 1.32], [1.88, 1.73], [2.65, 1.02], [1.32, 1.95], [1.55, 1.18]];
   // Each group of six ships every profile once. First encounter is always the same.
   const order = [0, 1, 2, 3, 5, 4, 0, 4, 1, 2, 5, 3, 0, 2, 3, 4, 1, 5];
   const levels = [
-    {speed: 3.8, accel: 30, damping: 7.5, brake: 5.5, reach: 1.36},
-    {speed: 4.0, accel: 31, damping: 6.8, brake: 5.1, reach: 1.90},
-    {speed: 4.2, accel: 32, damping: 5.5, brake: 4.7, reach: 2.12},
-    {speed: 4.4, accel: 33, damping: 4.8, brake: 4.2, reach: 2.40}
+    {speed: 3.8, accel: 30, damping: 7.5, brake: 5.5, reach: 1.36, drift: [0.25, 0.33, 0.42]},
+    {speed: 4.0, accel: 31, damping: 6.8, brake: 5.1, reach: 1.90, drift: [0.40, 0.50, 0.60]},
+    {speed: 4.2, accel: 32, damping: 5.5, brake: 4.7, reach: 2.12, drift: [0.53, 0.65, 0.78]},
+    {speed: 4.4, accel: 33, damping: 4.8, brake: 4.2, reach: 2.40, drift: [0.65, 0.80, 0.95]}
   ];
 
   function readBox(piece) {
@@ -36,8 +38,11 @@
   }
 
   class YardPhysics {
-    constructor(onEvent) {
+    constructor(onEvent, {seed, wind = true, raids = true} = {}) {
       this.onEvent = typeof onEvent === 'function' ? onEvent : () => {};
+      this._seed = seed;
+      this._windEnabled = wind;
+      this._raidsEnabled = raids;
       this.reset();
     }
 
@@ -45,7 +50,9 @@
     get level() { return Math.min(levels.length, 1 + Math.floor(this.score / 4)); }
 
     reset() {
-      this._world = new P.World(V(0, 9.81));
+      this._world = new P.World(V(0, GRAVITY));
+      this._windState = (this._seed ?? Math.random() * 0x100000000) >>> 0;
+      this.windDrift = 0;
       this._platform = this._world.createBody({position: V(0, 0.75)});
       // Compensate for Box2D's rounded collision skin at resting contacts.
       this._platform.createFixture(P.Box(2.3925, 0.7425), {friction: 0.86, restitution: 0.035});
@@ -66,6 +73,16 @@
       this._impact = null;
       this._lastImpact = -1;
       this._spawn();
+    }
+
+    _nextWind() {
+      if (!this.score || !this._windEnabled) return 0;
+      // Shuffle the direction within each pair to avoid long one-sided runs.
+      // Draw once per load, independent of frame rate, particles and aim time.
+      this._windState = (Math.imul(this._windState, 1664525) + 1013904223) >>> 0;
+      const sign = this.score % 2 ? (this._windState & 0x10000 ? 1 : -1) : -Math.sign(this.windDrift);
+      const strengths = levels[this.level - 1].drift.filter(d => d !== Math.abs(this.windDrift));
+      return sign * strengths[Math.floor(this._windState / 0x100000000 * strengths.length)];
     }
 
     _spawn() {
@@ -90,6 +107,12 @@
         length: CABLE, localAnchorA: V(0, 0), localAnchorB: V(0, -GRIP)
       }, this._trolley, body));
       this._load = {box: this.held, body};
+      this._flight = null;
+      this.raider = null;
+      // Left on 9, right on 12, then switch sides every other load.
+      const raid = this._raidsEnabled && (id === 9 || (id >= 12 && id % 2 === 0));
+      this._raid = raid ? {id, dir: id === 9 || id % 4 === 2 ? 1 : -1, y, wait: 0.35} : null;
+      this.windDrift = this._nextWind();
       this.nextKind = order[id % order.length];
       this.phase = 'aim';
       if (this.score) this.onEvent({type: 'spawn', id, kind, x, y});
@@ -104,6 +127,16 @@
       body.setLinearVelocity(V(b.vx, b.vy));
       body.setAngularVelocity(b.omega);
       body.setAwake(true);
+      this._flight = {body, box: b};
+      if (this.windDrift) {
+        // Model shelter lower down: the wind adds velocity A*t*exp(-k*t²).
+        // Its integral over a nominal fall is windDrift. Neither the player's
+        // horizontal momentum nor the position of a support enters this force.
+        const fallTimeSq = 2 * (HEIGHT - b.h / 2) / GRAVITY;
+        const k = WIND_DECAY / fallTimeSq;
+        const acceleration = 2 * k * this.windDrift / (1 - Math.exp(-WIND_DECAY));
+        this._flight.gust = {k, force: body.getMass() * acceleration, age: 0};
+      }
       this._trolley.setLinearVelocity(V(0, 0));
       this._pieces.push(this._load);
       this.boxes.push(b);
@@ -154,6 +187,12 @@
     _tick(input) {
       const lastX = this.crane.x;
       if (this.phase === 'aim') this._drive(input);
+      if (this._flight && this._flight.gust) {
+        const gust = this._flight.gust;
+        const u = gust.k * (gust.age + DT / 2) ** 2;
+        this._flight.body.applyForceToCenter(V(gust.force * (1 - 2 * u) * Math.exp(-u), 0), true);
+        gust.age += DT;
+      }
       if (this._reload) {
         const r = this._reload;
         r.time += DT;
@@ -189,8 +228,10 @@
         this.onEvent(hit);
       }
       if (this.phase === 'over') return;
+      if (!lost && (this._raid || this.raider)) this._flyby(input.viewWidth);
       if (lost) {
         this.phase = 'over';
+        this._flight = this._raid = this.raider = null;
         this._reload = null;
         this._trolley.setLinearVelocity(V(0, 0));
         this._blast(lost);
@@ -205,6 +246,71 @@
         this._quiet = still ? this._quiet + DT : 0;
         if (this._quiet >= 0.32) this._land();
       }
+    }
+
+    _flyby(viewWidth) {
+      if (this._raid) {
+        this._raid.wait -= DT;
+        if (this._raid.wait > 1e-9) return;
+        const {id, dir, y} = this._raid;
+        this._raid = null;
+        // Fix the route at warning time. It never tracks the player's crane.
+        const half = Number.isFinite(viewWidth) && viewWidth > 0 ? viewWidth / 2 : 9;
+        const side = Math.max(half * 0.45, Math.min(half * 0.64, half - 2));
+        const x = -dir * side;
+        this.raider = {id, dir, x, y: y + 2.4, phase: 'warn', age: 0,
+          base: y, half, side, speed: side / 0.65};
+        this.onEvent({type: 'swoop', id, dir, x, y: y + 2.4, power: 0.8});
+        return;
+      }
+      const r = this.raider;
+      r.age += DT;
+      if (r.phase === 'warn') {
+        const a = r.age * 2 * Math.PI;
+        r.x = -r.dir * (r.side - 0.23 * (1 - Math.cos(a)));
+        r.y = r.base + 2.4 + 0.19 * Math.sin(a);
+        if (r.age >= 1 - 1e-9) {
+          r.phase = 'dive';
+          r.age = 0;
+        }
+      } else if (r.phase === 'dive') {
+        const f = Math.min(1, r.age / 0.32);
+        r.x = r.dir * (r.speed * r.age - r.side);
+        r.y = r.base + 2.4 - 1.95 * f * f * (3 - 2 * f);
+        const piece = this._load || this._flight;
+        if (piece && this._ram(r, piece)) return;
+        if (r.dir * r.x >= r.half - 0.5) {
+          r.phase = 'exit';
+          r.age = 0;
+        }
+      } else if (r.phase === 'bounce') {
+        const f = Math.min(1, r.age / 0.85);
+        r.x = r.hitX + (-r.dir * (r.half + 1) - r.hitX) * f * (0.35 + 0.65 * f);
+        r.y = r.hitY - 1.75 * f - 0.45 * Math.sin(Math.PI * f);
+        if (f >= 1 - 1e-9) this.raider = null;
+      } else {
+        r.x += r.dir * r.speed * DT;
+        r.y -= 3 * DT;
+        if (r.dir * r.x >= r.half + 1) this.raider = null;
+      }
+    }
+
+    _ram(r, piece) {
+      const {body, box} = piece;
+      // Test the breast circle in the rotated crate's frame, ignoring the yoke.
+      const p = body.getLocalPoint(V(r.x, r.y));
+      const hit = V(clamp(p.x, -box.w / 2, box.w / 2), clamp(p.y, -box.h / 2, box.h / 2));
+      if ((p.x - hit.x) ** 2 + (p.y - hit.y) ** 2 > BIRD_RADIUS ** 2) return false;
+      const point = body.getWorldPoint(hit);
+      body.applyLinearImpulse(V(r.dir * RAM_IMPULSE, 0), point, true);
+      readBox(piece);
+      r.phase = 'bounce';
+      r.age = 0;
+      r.hitX = r.x;
+      r.hitY = r.y;
+      this.onEvent({type: 'ram', id: r.id, dir: r.dir, x: point.x, y: point.y,
+        power: Math.min(1, RAM_IMPULSE / body.getMass())});
+      return true;
     }
 
     _blast(source) {
@@ -231,8 +337,11 @@
     }
 
     _collision(contact) {
-      if (this._elapsed - this._lastImpact < 0.095 || !contact.isTouching()) return;
+      if (!contact.isTouching()) return;
       const a = contact.getFixtureA().getBody(), b = contact.getFixtureB().getBody();
+      // End both wind and raid eligibility even if impact audio is on cooldown.
+      if (this._flight && (a === this._flight.body || b === this._flight.body)) this._flight = null;
+      if (this._elapsed - this._lastImpact < 0.095) return;
       if (!a.getUserData() && !b.getUserData()) return;
       const m = contact.getWorldManifold(null);
       if (!m || !m.pointCount) return;
