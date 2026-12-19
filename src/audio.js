@@ -375,6 +375,7 @@
       } else {
         if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
         if (!this.ambience && !this.cancelHarbor) {
+          this.preparePierSounds();
           this.cancelHarbor = harbor(this.ctx, data => {
             this.cancelHarbor = null;
             const bed = this.ambience = this.ctx.createBufferSource();
@@ -385,6 +386,32 @@
           });
         }
       }
+    }
+
+    // Build the heavier one-shots between frames, before the first drop.
+    // Playback still builds a missing clip immediately if the user beats us to it.
+    preparePierSounds() {
+      const ctx = this.ctx;
+      const names = ['birdHit', 'blast', 'over', 'wings'];
+      const next = () => {
+        if (this.ctx !== ctx) return;
+        this.bufferFor(names.shift(), 0);
+        if (names.length) schedule();
+      };
+      const schedule = () => {
+        if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(next, {timeout: 140});
+        else setTimeout(next, 50);
+      };
+      schedule();
+    }
+
+    bufferFor(name, hardness) {
+      const key = name + ':' + hardness;
+      if (!this.clips.has(key)) {
+        const data = clip(this.ctx, name, hardness);
+        if (data) this.clips.set(key, data);
+      }
+      return this.clips.get(key);
     }
 
     motion(speed, dt = 1 / 60) {
@@ -418,15 +445,11 @@
       const gap = cooldown.get(name) ?? 0.045;
       if (ctx.currentTime - this.lastPlay.get(name) < gap) return;
       const hardness = impact ? Math.round(3 * p) / 3 : 0;
-      const key = name + ':' + hardness;
-      if (!this.clips.has(key)) {
-        const data = clip(ctx, name, hardness);
-        if (!data) return;
-        this.clips.set(key, data);
-      }
+      const buffer = this.bufferFor(name, hardness);
+      if (!buffer) return;
       this.lastPlay.set(name, ctx.currentTime);
       const source = ctx.createBufferSource();
-      source.buffer = this.clips.get(key);
+      source.buffer = buffer;
       if (name === 'blast') {
         const now = ctx.currentTime;
         this.hits.gain.cancelScheduledValues(now);

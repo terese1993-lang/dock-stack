@@ -106,7 +106,11 @@
       case 'ram':this.shock=max(this.shock,.10*e.power);break;
       case 'bump':this.bumpAt=t;this.shock=max(this.shock,e.power*.087);break;
       case 'spawn':this.release=null;this.spawnAt=t;break;
-      case 'impact':this.fx.emit(e);this.shock=max(this.shock,e.power*.145);this.hitAt=t;this.hit=e;break;
+      case 'impact':
+        // A crate tipping past the rim already rolls hard. Keep the pier still.
+        this.fx.emit(e);
+        if(!e.rim)this.shock=max(this.shock,e.power*.145);
+        this.hitAt=t;this.hit=e;break;
       case 'land':this.flash={...e,t};break;
       case 'blast':this.shock=.21;this.sunken=e.id;this.blast={...e,y:1.5,t};this.fx.emit(this.blast);break;
     }
@@ -114,12 +118,12 @@
     if(e.type==='blast')this.scarePower=1;
     else if(e.type==='land'&&abs(e.x)>1.75&&this.dockY<this.h)this.scarePower=.36;
   }
-  checkBirds(sim){
+  checkBirds(boxes){
     // Birds live on the painted piers. Sweep the actual rotated load across
     // their animated silhouettes in CSS pixels. Never steer the rigid body.
     const {s,w,h,birds,seats}=this;
     if(this.blast&&!this.scarePower)return;
-    for(const box of sim.boxes){
+    for(const box of boxes){
       if(box.vy<=.12){this.falls.delete(box);continue}
       const sinking=box.id===this.sunken;
       const end={x:sinking?this.blast.x:box.x,y:sinking?1.5:box.y,a:box.a};
@@ -142,7 +146,6 @@
           }))continue;
           const power=clamp(Math.hypot(box.vx,box.vy)/11,.35,1);
           if(birds.hit(i,spot.x<w*.5?1:-1,power)){
-            this.shock=max(this.shock,.063*power);
             this.onBirdHit?.(2*spot.x/w-1,power);
           }
           break;
@@ -173,7 +176,8 @@
     const tower=max(0,-sim.top),extra=max(0,tower-4.85);
     const fit=(this.base-h*(this.portrait?.215:.016))/(min(4.85,tower)+(this.portrait?7.8:8.6));
     let tx=0,track=extra;
-    const focus=this.blast||sim.boxes.reduce((out,b)=>{
+    const boxes=sim.sampleBoxes();
+    const focus=this.blast||boxes.reduce((out,b)=>{
       if(b.vy>1.45&&(b.y>sim.top+.1||abs(b.x)>2.65&&b.y>sim.top-2.5)&&(!out||b.y>out.y))return b;
       return out
     },null);
@@ -198,10 +202,10 @@
     c.setTransform(1,0,0,1,0,0);c.drawImage(this.bg,0,0);c.setTransform(d,0,0,d,0,0);
     this.industry();
     this.harbor.draw(c,w,h,this.clock,this.portrait,this.reduced);
-    this.district(dt,clamp(rise*s0*.31,0,.54*h),sim);
+    this.district(dt,clamp(rise*s0*.31,0,.54*h),boxes);
     c.save();c.translate(ox,oy);c.scale(s,s);
     if(oy<h+s*.1)this.platform(c);
-    for(const box of sim.boxes){
+    for(const box of boxes){
       if(box.id===this.sunken||box.y*s+oy>h+2*s||box.y*s+oy< -2*s)continue;
       this.box(c,box);
     }
@@ -213,7 +217,7 @@
         for(let i=0;i<4;i++)spot(c,hit.x+j*(.24*i+k*(1+.18*i)),hit.y-.03-k*.16*i,.16+.3*k,'206,209,177',.29*(1-k)*hit.power);
       }
     }
-    if(oy<h)this.water(c,sim);
+    if(oy<h)this.water(c,boxes);
     this.fx.draw(c,dt);
     c.restore();
     this.birds.drawFront(c,this.seats);
@@ -319,7 +323,7 @@
     line(c,-23,35,-6,51,17,'#5c4328');line(c,-6,51,20,42+chop*9,11,'#cf8140');
     c.restore();
   }
-  district(dt,rise,sim){
+  district(dt,rise,boxes){
     const {c,w,h,t,portrait}=this;
     const unit=min(w,h),u=unit/800;
     // Small, irregular strands of reflected light on the estuary.
@@ -371,16 +375,16 @@
       {x:dx+753*b,y:dy-99*b,size:z*.84,face:-1}
     ];
     this.seats=seats;
-    this.birds.draw(c,dt,seats,()=>this.checkBirds(sim));
+    this.birds.draw(c,dt,seats,()=>this.checkBirds(boxes));
   }
-  water(c,sim){
+  water(c,boxes){
     const {s,t,ox,oy,h,w,bg,d}=this;
     const y=oy+1.5*s;
     if(y>h+2)return;
     c.save();c.setTransform(d,0,0,d,0,0);
     // Refraction progressively covers immersed cargo and the base of the pilings.
     const L=max(0,ox-2.05*s),R=min(w,ox+2.05*s);
-    for(const b of sim.boxes){
+    for(const b of boxes){
       if(b.y<.1||b.id===this.sunken)continue;
       const center=ox+b.x*s, l=clamp(center-1.72*s,0,w),r=clamp(center+1.72*s,0,w);
       if(l>=r)continue;

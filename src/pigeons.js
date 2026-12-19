@@ -241,7 +241,19 @@
     const hx = 24 + 6 * stride + sway + 4 * shake + (42 - walk) * peck - 19 * preen;
     const hy = -81 + 46 * peck + (7 + 3 * sin(t * 26)) * preen;
     const bob = 5 * peck - 2.5 * stride + breath;
-    return { t, peck, preen, shake, stretch, left, right, walk, liftL, liftR, sway, breath, hx, hy, bob };
+    const tilt = sin(time * 5);
+    return { t, peck, preen, shake, stretch, left, right, walk, liftL, liftR, sway, breath, hx, hy, bob, tilt };
+  }
+
+  // Interpolate the actual joint positions, never the clock (which could run
+  // backwards through several unrelated pecks and wing stretches).
+  function strikePose(strike, age) {
+    const f = ease((age - .02) / .2);
+    if (!f) return strike.start;
+    if (f === 1) return strike.rest;
+    const pose = {...strike.start};
+    for (const key in pose) pose[key] += (strike.rest[key] - pose[key]) * f;
+    return pose;
   }
 
   function drawBird(c, bird, face = 1) {
@@ -250,7 +262,48 @@
     const strike = flight?.strike;
     let air = 0, x = walk, y = 0, yaw = 1, pitch = 0, squat = 0, bank = 0, turn = 1;
     let spread = stretch, beat = t * 21;
-    if (flight) {
+    if (strike) {
+      const { age, duration, range, height } = flight, { power } = strike;
+      scatter(c, age, power, face);
+      // Keep the contact foot and original heading. Build sideways speed for
+      // 100 ms, then coast out and bank back without a horizontal sprite flip.
+      const start = .018, ramp = .1, elapsed = Math.max(0, age - start);
+      const glide = elapsed < ramp ? elapsed * elapsed / (2 * ramp) : elapsed - ramp / 2;
+      const turnAt = 1.32, topAt = 1.49, landAt = duration + .085;
+      const out = sin(.5 * pi * clamp(glide / (turnAt - start - ramp / 2)));
+      const back = ease((age - turnAt) / (landAt - turnAt));
+      x = walk * face + range * out * (1 - back);
+      // Each extremum has a horizontal tangent. First tumble off the pier,
+      // lose a little height, then catch the air and climb away.
+      const leap = 176 + 82 * power, dip = 76 + 32 * power;
+      const climb = ease((age - .55) / (topAt - .55));
+      const land = ease((age - topAt) / (landAt - topAt));
+      y = (-leap * ease((age - .033) / .274) + dip * ease((age - .307) / .243)
+        - (height - leap + dip) * climb) * (1 - land);
+      const squash = pulse(age, 0, .14, .064);
+      const roll = ease((age - .071) / .396);
+      const scale = 1 + .36 * pulse(age, .064, 1.07, .23);
+      air = pulse(age, .43, duration + .26, .21);
+      yaw = face;
+      pitch = -face * 2 * pi * roll + .2 * sin(30 * age) * pulse(age, .35, .69, .13)
+        + air * (-.54 + .78 * land - .52 * ease((land - .78) / .22) + .04 * cos(age * 30));
+      squat = 6 * pulse(age - landAt, -.03, .21, .08);
+      spread = Math.max(stretch, .56 * pulse(age, .10, duration + .32, .18) + .44 * air);
+      const wingAngle = strike.start.t * 21 - 1.7;
+      beat = 1.7 + age * 30 + Math.atan2(sin(wingAngle), cos(wingAngle)) * (1 - ease(age / .22));
+      if (age > landAt) {
+        c.save();
+        c.scale(face, 1);
+        c.globalAlpha *= ease((age - landAt) / .23);
+        fries(c);
+        c.restore();
+      }
+      if (age > topAt && y > -90) oval(c, 'rgba(8,19,32,.55)', x, 1, 36 * clamp(1 + y / 90), 4);
+      c.translate(x, y);
+      c.scale(scale, scale);
+      stars(c, age);
+      c.scale(1 + .21 * squash, 1 - .41 * squash);
+    } else if (flight) {
       const u = clamp((flight.age - .085) / flight.duration);
       const land = flight.age - flight.duration - .085;
       const arc = 4 * u * (1 - u);
@@ -258,8 +311,7 @@
       spread = Math.max(stretch, pulse(flight.age, .03, flight.duration + .32, .21));
       squat = 6 * (pulse(flight.age, 0, .115, .05) + pulse(land, -.03, .21, .08));
       beat = 1.7 + flight.age * 30;
-      // A bird knocked away from its original heading only needs a half turn to land.
-      const phase = (strike && face < 0 ? 1 : 2) * pi * u;
+      const phase = 2 * pi * u;
       x = walk * (1 - ease(flight.age / .24)) + flight.range * sin(phase);
       y = -flight.height * arc + air * 2.3 * sin(beat - .45);
       turn = cos(phase);
@@ -267,37 +319,11 @@
       yaw = Math.sign(turn || 1) * (.44 + .56 * ease(Math.abs(turn) * 2));
       pitch = air * (-.46 + .76 * u - .62 * ease((u - .84) / .16) + .045 * cos(beat));
     }
-    if (strike) {
-      const { age } = flight, { power } = strike;
-      scatter(c, age, power, face);
-      if (age < 1.14) {
-        // Squash at the toes, roll around the breast, flap out of the dip.
-        // Rejoin the normal flight arc once clear of the impact and spray.
-        const squash = 1 - ease((age - .062) / .062);
-        const roll = ease((age - .085) / .36);
-        const flap = ease((age - .43) / .21);
-        const join = ease((age - .68) / .46);
-        const bounce = 1 - (1 - clamp((age - .078) / .25)) ** 2;
-        const slide = 1 - (1 - clamp((age - .078) / .53)) ** 2;
-        const dip = ease((age - .328) / .235);
-        const escape = Math.max(0, age - .54) * flap;
-        x = x * join + ((145 + 58 * power) * slide + 425 * escape) * (1 - join);
-        y = y * join + (-(176 + 82 * power) * bounce + (76 + 32 * power) * dip - 642 * escape) * (1 - join);
-        air = flap;
-        bank *= join;
-        yaw = yaw * join + (1 - join) * (age < .086 ? face : 1);
-        pitch = pitch * join - 2 * pi * roll + (.32 * sin(32 * age) * roll * (1 - flap) - .58 * flap) * (1 - join);
-        spread = .56 * ease((age - .10) / .16) + .44 * flap;
-        const scale = 1 + .41 * pulse(age, .055, 1.04, .16);
-        c.translate(x, y);
-        c.scale(scale, scale);
-        stars(c, age);
-        c.scale(1 + .46 * squash, 1 - .54 * squash);
-        x = y = 0;
-      }
-    } else fries(c);
-    if (y > -90 && (!strike || flight.age > 1.14)) oval(c, 'rgba(8,19,32,.55)', x, 1, 36 * clamp(1 + y / 90), 4);
-    c.translate(x, y);
+    if (!strike) {
+      fries(c);
+      if (y > -90) oval(c, 'rgba(8,19,32,.55)', x, 1, 36 * clamp(1 + y / 90), 4);
+      c.translate(x, y);
+    }
     if (bank === 1) {
       c.translate(0, -45);
       frontView(c, pied, beat, turn * 4);
@@ -322,7 +348,7 @@
     if (spread > .02) openWing(c, pied, beat, spread, true);
     c.save();
     c.translate(-23, -38);
-    c.rotate(.22 * down + .31 * air + .037 * sin(5 * time));
+    c.rotate(.22 * down + .31 * air + .037 * pose.tilt);
     paint(c, '#465672', 'M3 -11L-56 12L-51 18L-54 22L-45 25L13 8Z', 4);
     paint(c, '#abbac5', 'M-52 11L-45 20L-42 23L-37 22L-45 10L-21 0Z');
     c.restore();
@@ -335,7 +361,7 @@
     }
     c.save();
     c.translate(hx, hy);
-    c.rotate(.62 * down + 2.36 * groom - .12 * air + .12 * shake + .06 * sin(time * 5));
+    c.rotate(.62 * down + 2.36 * groom - .12 * air + .12 * shake + .06 * pose.tilt);
     head(c, pied, (flight?.strike && flight.age < .31) || time % 3.41 > 3.31 || groom > .7,
       !flight && ((t > 2.28 && t < 2.63) || (t > 3.98 && t < 4.39)));
     if (charging) paint(c, ink, 'M-8 -14Q3 -10 15 -8L13 -3Q-3 -5 -8 -14Z');
@@ -388,10 +414,9 @@
       if (!this.canHit(index)) return false;
       const b = this.birds[index], from = b.spot;
       power = clamp(power);
-      b.time = 0;
-      b.pose = groundPose(b.time);
-      b.flight = { age: 0, arrival: .5, duration: 2.85, range: 365 + 70 * power, height: 632 + 100 * power,
-        strike: { side: side < 0 ? -1 : 1, power } };
+      const arrival = .5;
+      b.flight = { age: 0, arrival, duration: 2.85, range: 365 + 70 * power, height: 632 + 100 * power,
+        strike: { side: side < 0 ? -1 : 1, power, start: b.pose, rest: groundPose(arrival) } };
       for (const other of this.birds) {
         if (other.flight) continue;
         const {x, y, size} = other.spot;
@@ -424,13 +449,17 @@
           flight: null, pied: i % 3 === 1
         });
         b.spot = spot;
+        let idle = dt;
         if (b.flight) {
           b.flight.age += dt;
           if (b.flight.age > .25) b.time = b.flight.arrival;
-          if (b.flight.age >= b.flight.duration + .33) b.flight = null;
+          if (b.flight.age >= b.flight.duration + .33) {
+            if (b.flight.strike) idle = b.flight.age - (b.flight.duration + .33);
+            b.flight = null;
+          }
         }
-        if (!b.flight) b.time += dt * b.rate;
-        b.pose = groundPose(b.time);
+        if (!b.flight) b.time += idle * b.rate;
+        b.pose = b.flight?.strike ? strikePose(b.flight.strike, b.flight.age) : groundPose(b.time);
       });
       // Register impacts before drawing so the first hit frame has no standing double.
       if (dt > 0) afterPose?.();

@@ -60,6 +60,7 @@
       this._world.on('pre-solve', (contact) => this._collision(contact));
       this._pieces = [];
       this.boxes = [];
+      this._display = [];
       this.crane = {x: 0, y: -HEIGHT - GRIP - CABLE};
       this.score = 0;
       this.points = 0;
@@ -138,13 +139,31 @@
         this._flight.gust = {k, force: body.getMass() * acceleration, age: 0};
       }
       this._trolley.setLinearVelocity(V(0, 0));
+      this._load.previous = {x: b.x, y: b.y, a: b.a};
       this._pieces.push(this._load);
+      this._display.push({...b});
       this.boxes.push(b);
       this._load = this.held = this._joint = this._yoke = null;
       this._quiet = 0;
       this.phase = 'fall';
       this.onEvent({type: 'drop', ...b});
       return true;
+    }
+
+    // Interpolate released cargo between the last two fixed ticks. The same
+    // pose drives drawing, refraction and pier contacts, never the solver.
+    sampleBoxes() {
+      const f = clamp(this._accumulator / DT, 0, 1);
+      for (let i = 0; i < this._pieces.length; i++) {
+        const {box, previous} = this._pieces[i], pose = this._display[i];
+        pose.x = previous.x + (box.x - previous.x) * f;
+        pose.y = previous.y + (box.y - previous.y) * f;
+        pose.a = previous.a + (box.a - previous.a) * f;
+        pose.vx = box.vx;
+        pose.vy = box.vy;
+        pose.omega = box.omega;
+      }
+      return this._display;
     }
 
     step(dt, input = {}) {
@@ -216,8 +235,11 @@
       }
       let still = true, lost = null;
       for (const piece of this._pieces) {
+        const {box: b, previous} = piece;
+        previous.x = b.x;
+        previous.y = b.y;
+        previous.a = b.a;
         readBox(piece);
-        const b = piece.box;
         if (b.vx * b.vx + b.vy * b.vy > 0.065 ** 2 || Math.abs(b.omega) > 0.05) still = false;
         if (!lost && b.y > 1.5) lost = b;
       }
@@ -352,6 +374,7 @@
       if (speed < 1 || (this._impact && speed <= this._impact.speed)) return;
       const first = a.getUserData(), second = b.getUserData();
       this._impact = {type: 'impact', id: Math.max(first ? first.id : 0, second ? second.id : 0),
+        rim: (!first || !second) && Math.abs((first || second).x) > 2.4,
         x: point.x, y: point.y, power: Math.min(1, speed / 10.5), speed};
     }
 

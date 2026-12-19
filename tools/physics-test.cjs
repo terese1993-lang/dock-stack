@@ -17,6 +17,27 @@ function place(g, target, aimTime = 3.75) {
   assert.notEqual(g.phase, 'fall', 'placement timed out');
 }
 
+// An unobstructed drop by the left pier must travel every display frame,
+// including on monitors faster than the fixed 120 Hz solver.
+for (const hz of [60, 90, 120, 144, 180, 240]) {
+  const g = new YardPhysics();
+  run(g, 4, {target: -4.4});
+  g.drop();
+  let y;
+  for (let frame = 1; frame <= Math.floor(hz * 1.14); frame++) {
+    g.step(1 / hz);
+    const actual = g.boxes[0], pose = g.sampleBoxes()[0];
+    assert.notEqual(pose, actual);
+    if (frame / hz > .1) {
+      assert.ok(pose.y > y && pose.y <= actual.y);
+      near((pose.y - y) * hz, actual.vy, .2);
+    }
+    y = pose.y;
+  }
+  g.reset();
+  assert.deepEqual(g.sampleBoxes(), []);
+}
+
 // A still load should not gain energy, slip sideways, or double-score.
 {
   let frame = 0;

@@ -12,14 +12,13 @@
    let best=Number(get('points.best',0))||0,enabled=get('audio','1')!=='0';
    let paused=false,finished=false,timer=0,last=performance.now(),started=false,coo=4,drag=null,target=null,queued=false,axis=0;
    const moving=()=>!paused&&!finished&&sim.phase==='aim';
-   let pressedAt=0,pressedX=0,slowUntil=0,hintUntil=0;
+   let pressedAt=0,pressedX=0,hintUntil=0;
    view.onWings=()=>audio.play('wings',.85);
    view.onBirdHit=(pan,power)=>{
      audio.play('birdHit',.68+.32*power,pan);
-     if(!view.reduced){
-       slowUntil=view.t+.24;
-       if(lastTouch&&navigator.userActivation?.hasBeenActive)navigator.vibrate?.([18,28,24]);
-     }
+     // Don't stack another double buzz on a glancing platform hit or splash.
+     if(!view.reduced&&lastTouch&&navigator.userActivation?.hasBeenActive&&
+        !view.blast&&view.t-view.hitAt>.09)navigator.vibrate?.(10);
    };
    function wind(){
      const drift=sim.windDrift,direction=drift>0?'右':'左';
@@ -80,7 +79,7 @@
      view.event(e);
      audio.play(e.type==='land'?e.grade:e.type,e.power??.94,pan);
      if(!view.reduced&&navigator.vibrate&&lastTouch&&navigator.userActivation?.hasBeenActive){
-       const pattern=e.type==='drop'?10:e.type==='impact'&&e.power>.42?Math.round(e.power*26):e.type==='bump'?14:e.type==='ram'?[14,25,35]:e.type==='blast'?[40,42,115]:0;
+       const pattern=e.type==='drop'?10:e.type==='impact'&&e.power>.42?(e.rim?8:Math.round(e.power*26)):e.type==='bump'?14:e.type==='ram'?[14,25,35]:e.type==='blast'?[40,42,115]:0;
        if(pattern)navigator.vibrate(pattern);
      }
      switch(e.type){
@@ -120,7 +119,7 @@
    function restart(){
      paused=finished=false;timer=0;for(const key in grades)grades[key]=0;
      $('game').classList.remove('lost');sim.reset();view.reset();coo=4;
-     slowUntil=hintUntil=0;$('hint').classList.add('gone');wind();
+     hintUntil=0;$('hint').classList.add('gone');wind();
      stopInput();dismiss();score();audio.play('reset',.7);view.render(sim,0);
    }
    function drop(){
@@ -195,8 +194,8 @@
      const x=sim.crane.x;
      if(queued&&view.t-view.spawnAt>=.29)sim.drop();
      if(hintUntil&&view.t>=hintUntil){hintUntil=0;$('hint').classList.add('gone')}
-     const slow=Math.min(dt,Math.max(0,slowUntil-view.t));
-     sim.step(dt-.74*slow,{axis,target,limit:view.limit,viewWidth:view.w/view.s});
+     // Pier reactions are visual. Keep gravity, cargo and animation on one clock.
+     sim.step(dt,{axis,target,limit:view.limit,viewWidth:view.w/view.s});
      const velocity=(sim.crane.x-x)/Math.max(.002,dt);
      audio.motion(velocity/3.8,dt);
      view.drive(velocity,dt);
